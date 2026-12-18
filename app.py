@@ -228,7 +228,7 @@ def get_work_or_404(work_id):
 # ---------------------------------------------------------------- app
 
 def load_secret_key(app):
-    env_key = os.environ.get("GEFILMES_SECRET_KEY")
+    env_key = os.environ.get("BOOKMOVIE_SECRET_KEY")
     if env_key:
         return env_key
     os.makedirs(app.instance_path, exist_ok=True)
@@ -242,7 +242,7 @@ def load_secret_key(app):
 
 def create_app(config=None):
     app = Flask(__name__)
-    app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///movies.db"
+    app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///bookmovie.db"
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     app.config["SESSION_COOKIE_HTTPONLY"] = True

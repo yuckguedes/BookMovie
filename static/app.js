@@ -23,7 +23,7 @@ const statusLabel = (kind, status) => (kind ? KIND[kind].status[status] : GENERI
 const state = {
   user: null,
   route: "home",
-  kind: localStorage.getItem("gefilmes.kind") || "",
+  kind: localStorage.getItem("bookmovie.kind") || "",
   catalog: { page: 1, q: "", genre: "", year: "", inTheaters: false, sort: "id:desc" },
   listTab: "",
   listPage: 1,
@@ -221,7 +221,7 @@ function currentRoute() {
 
 function setKind(kind) {
   state.kind = kind;
-  localStorage.setItem("gefilmes.kind", kind);
+  localStorage.setItem("bookmovie.kind", kind);
   state.catalog.page = 1;
   state.catalog.genre = "";
   if (kind === "book") state.catalog.inTheaters = false;
@@ -290,7 +290,7 @@ async function renderHome() {
         href: "#/catalogo",
         onclick: () => {
           Object.assign(state.catalog, { page: 1, q: "", genre: "", year: "", inTheaters: false, sort: "id:desc" }, shelf.go);
-          if (shelf.goKind !== state.kind) { state.kind = shelf.goKind; localStorage.setItem("gefilmes.kind", state.kind); }
+          if (shelf.goKind !== state.kind) { state.kind = shelf.goKind; localStorage.setItem("bookmovie.kind", state.kind); }
         },
       }, "Ver todos");
       return h("section", { class: "shelf" }, h("div", { class: "shelf-head" }, h("h2", {}, shelf.title), seeAll), row);

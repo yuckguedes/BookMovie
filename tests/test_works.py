@@ -4,7 +4,7 @@ import pytest
 def test_index_page(client):
     res = client.get("/")
     assert res.status_code == 200
-    assert b"GeFilmes" in res.data
+    assert b"BookMovie" in res.data
 
 
 # ------------------------------------------------------------------ catálogo

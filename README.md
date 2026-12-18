@@ -1,4 +1,4 @@
-# GeFilmes
+# BookMovie
 
 Catálogo de **filmes e livros** com contas de usuário. Cada pessoa monta sua lista (*Quero ver / Assistindo / Assistido* para filmes, *Quero ler / Lendo / Lido* para livros) e dá notas de 1 a 10. A tela inicial mostra filmes em cartaz, lançamentos, livros e os mais bem avaliados. Um seletor no topo alterna entre *Tudo*, *Filmes* e *Livros*.
 
@@ -18,7 +18,7 @@ python app.py
 
 Acesse http://127.0.0.1:5000/, crie uma conta e use **+ Adicionar → Buscar livro** no Catálogo.
 
-O banco fica em `instance/movies.db`. A chave das sessões de login é gerada em `instance/secret_key` na primeira execução. Para definir outra, use a variável de ambiente `GEFILMES_SECRET_KEY`. A pasta `instance/` não vai para o git.
+O banco fica em `instance/bookmovie.db`. A chave das sessões de login é gerada em `instance/secret_key` na primeira execução. Para definir outra, use a variável de ambiente `BOOKMOVIE_SECRET_KEY`. A pasta `instance/` não vai para o git.
 
 Bancos da versão anterior (só filmes) são migrados sozinhos na primeira execução. As tabelas antigas ficam guardadas como `legacy_movies` e `legacy_user_movies`.
 

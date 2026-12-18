@@ -11,7 +11,7 @@ import urllib.request
 
 BASE_URL = "https://openlibrary.org"
 COVER_URL = "https://covers.openlibrary.org/b/id/{}-L.jpg"
-USER_AGENT = "GeFilmes/0.1 (projeto pessoal)"
+USER_AGENT = "BookMovie/0.1 (projeto pessoal)"
 TIMEOUT = 15
 ATTEMPTS = 2
 SEARCH_FIELDS = "key,title,author_name,first_publish_year,cover_i,subject,number_of_pages_median"
@@ -102,7 +102,7 @@ def clean_description(text, limit=2000):
 
 
 def normalize_doc(doc):
-    """Converte um resultado de search.json no formato usado pelo GeFilmes."""
+    """Converte um resultado de search.json no formato usado pelo BookMovie."""
     authors = doc.get("author_name") or []
     cover_id = doc.get("cover_i")
     return {
