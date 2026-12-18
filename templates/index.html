@@ -28,7 +28,7 @@
   <main>
     <!-- Início -->
     <section id="view-home" class="view">
-      <div id="hero" class="hero"></div>
+      <div id="hero" class="hero" role="region" aria-roledescription="carrossel" aria-label="Destaques"></div>
       <div id="shelves"></div>
     </section>
 
@@ -47,8 +47,10 @@
           <option value="year:asc">Mais antigos</option>
           <option value="rating:desc">Melhor avaliados</option>
           <option value="title:asc">Título (A–Z)</option>
+          <option value="release_date:asc">Data de estreia</option>
+          <option value="trending_rank:asc">Mais em alta</option>
         </select>
-        <label class="check" id="f-theaters-wrap"><input id="f-theaters" type="checkbox"> Só em cartaz</label>
+        <select id="f-special" aria-label="Mostrar"></select>
         <span id="f-query" class="chip" hidden></span>
       </div>
       <div id="catalog-grid" class="grid"></div>

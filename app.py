@@ -15,9 +15,12 @@ import tmdb
 from models import ALLOWED_STATUS, KINDS, AppState, User, UserWork, Work, db, upgrade_schema
 
 NOW_PLAYING_MAX_AGE = timedelta(hours=12)
+TRENDING_MAX_AGE = timedelta(hours=24)
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _sync_lock = threading.Lock()
+_trending_lock = threading.Lock()
 
-SORT_KEYS = ("title", "creator", "year", "rating", "genre", "id")
+SORT_KEYS = ("title", "creator", "year", "rating", "genre", "id", "release_date", "trending_rank")
 MAX_PER_PAGE = 100
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,30}$")
 
@@ -104,6 +107,17 @@ def validate_work_payload(data, partial=False):
             bad_request("'in_theaters' deve ser true ou false.")
         clean["in_theaters"] = data["in_theaters"]
 
+    if "coming_soon" in data:
+        if not isinstance(data["coming_soon"], bool):
+            bad_request("'coming_soon' deve ser true ou false.")
+        clean["coming_soon"] = data["coming_soon"]
+
+    if "release_date" in data:
+        value = data["release_date"]
+        if value is not None and (not isinstance(value, str) or not DATE_RE.match(value)):
+            bad_request("'release_date' deve estar no formato AAAA-MM-DD.")
+        clean["release_date"] = value
+
     return clean
 
 
@@ -111,8 +125,10 @@ def apply_kind_rules(work):
     """Campos que só fazem sentido para um dos tipos."""
     if work.kind == "book":
         work.in_theaters = False
+        work.coming_soon = False
     else:
         work.pages = None
+        work.trending_rank = None
 
 
 def validate_entry_payload(data):
@@ -288,11 +304,28 @@ def create_app(config=None):
     @app.cli.command("sync-cinemas")
     def sync_cinemas_command():
         """Atualiza os filmes em cartaz no Brasil a partir do TMDB."""
-        result = sync_now_playing(force=True)
+        try:
+            result = sync_now_playing(force=True)
+        except HTTPException as exc:
+            print(exc.description)
+            return
         if result.get("reason") == "tmdb_disabled":
             print("TMDB não configurado: coloque TMDB_READ_TOKEN no arquivo .env.")
         else:
-            print(f"{result['count']} filme(s) em cartaz, {result['added']} novo(s) no catálogo.")
+            print(
+                f"{result['count']} filme(s) em cartaz, {result['coming_soon']} estreia(s) em breve, "
+                f"{result['added']} novo(s) no catálogo."
+            )
+
+    @app.cli.command("sync-books")
+    def sync_books_command():
+        """Atualiza os livros em alta da semana a partir do Open Library."""
+        try:
+            result = sync_trending_books(force=True)
+        except HTTPException as exc:
+            print(exc.description)
+            return
+        print(f"{result['count']} livro(s) em alta, {result['added']} novo(s) no catálogo.")
 
     return app
 
@@ -334,6 +367,12 @@ def register_catalog_routes(app):
             query = query.where(db.or_(Work.title.ilike(like), Work.creator.ilike(like)))
         if flag("in_theaters"):
             query = query.where(Work.in_theaters.is_(True))
+        if flag("coming_soon"):
+            query = query.where(Work.coming_soon.is_(True))
+        if flag("released"):
+            query = query.where(Work.coming_soon.is_(False))
+        if flag("trending"):
+            query = query.where(Work.trending_rank.is_not(None))
         if status:
             query = query.where(entry.status == status)
         elif flag("mine"):
@@ -341,7 +380,7 @@ def register_catalog_routes(app):
 
         column = ratings.c.avg if sort == "rating" else getattr(Work, sort)
         column = column.desc() if order == "desc" else column.asc()
-        if sort in ("rating", "year", "genre"):
+        if sort in ("rating", "year", "genre", "release_date", "trending_rank"):
             column = column.nulls_last()
         query = query.order_by(column, Work.id)
 
@@ -417,9 +456,10 @@ def register_catalog_routes(app):
     def replace_work(work_id):
         work = get_work_or_404(work_id)
         clean = validate_work_payload(get_json_body())
-        for field in ("year", "genre", "synopsis", "cover_url", "backdrop_url", "pages"):
+        for field in ("year", "genre", "synopsis", "cover_url", "backdrop_url", "pages", "release_date"):
             clean.setdefault(field, None)
         clean.setdefault("in_theaters", False)
+        clean.setdefault("coming_soon", False)
         for key, value in clean.items():
             setattr(work, key, value)
         apply_kind_rules(work)
@@ -501,7 +541,7 @@ def import_external(source, external_id):
         db.session.add(work)
     else:
         for key, value in clean.items():
-            if key != "in_theaters":
+            if key not in ("in_theaters", "coming_soon"):
                 setattr(work, key, value)
     work.source, work.external_id = source, external_id
     apply_kind_rules(work)
@@ -509,43 +549,111 @@ def import_external(source, external_id):
     return work, created
 
 
-def sync_now_playing(force=False):
-    """Marca como 'em cartaz' os filmes em exibição no Brasil segundo o TMDB.
+def _is_fresh(key, max_age):
+    last = AppState.get(key)
+    if not last:
+        return False, None
+    return datetime.now(timezone.utc) - datetime.fromisoformat(last) < max_age, last
 
-    Importa os que ainda não estão no catálogo e desmarca os que saíram de cartaz.
+
+def _import_tmdb_list(ids):
+    """Importa uma lista de filmes do TMDB, pulando os que falharem. Retorna ([obras], nº de novas)."""
+    works, added = [], 0
+    for external_id in ids:
+        try:
+            work, created = import_external("tmdb", external_id)
+            if not created and work.release_date is None:
+                # Obras importadas antes de existir a data de estreia: completa uma vez
+                details = tmdb.get_movie(external_id)
+                if details:
+                    work.release_date = details.get("release_date")
+        except (HTTPException, tmdb.TMDBError):
+            continue  # um filme com problema não impede os outros
+        works.append(work)
+        added += created
+    return works, added
+
+
+def sync_now_playing(force=False):
+    """Atualiza, pelo TMDB, os filmes em cartaz e as próximas estreias nos cinemas do Brasil.
+
+    Importa os que ainda não estão no catálogo e desmarca os que saíram da lista.
     Sem force, só roda se a última sincronia tiver mais de NOW_PLAYING_MAX_AGE.
     """
     if not tmdb.is_configured():
         return {"updated": False, "reason": "tmdb_disabled"}
     with _sync_lock:
-        last = AppState.get("now_playing_synced_at")
-        if not force and last:
-            if datetime.now(timezone.utc) - datetime.fromisoformat(last) < NOW_PLAYING_MAX_AGE:
-                return {"updated": False, "reason": "fresh", "synced_at": last}
+        fresh, last = _is_fresh("now_playing_synced_at", NOW_PLAYING_MAX_AGE)
+        if fresh and not force:
+            return {"updated": False, "reason": "fresh", "synced_at": last}
         try:
-            ids = tmdb.now_playing(pages=1)
+            playing_ids = tmdb.now_playing(pages=1)
+            upcoming_ids = tmdb.upcoming(pages=1)
         except tmdb.TMDBError:
             abort(502, description=EXTERNAL_DOWN["tmdb"])
 
-        playing, added = [], 0
-        for external_id in ids:
-            try:
-                work, created = import_external("tmdb", external_id)
-            except HTTPException:
-                continue  # um filme com problema não impede os outros
-            playing.append(work.id)
-            added += created
+        playing, added_playing = _import_tmdb_list(playing_ids)
         if not playing:
             db.session.rollback()
             abort(502, description=EXTERNAL_DOWN["tmdb"])
+        upcoming, added_upcoming = _import_tmdb_list([i for i in upcoming_ids if i not in playing_ids])
+
+        today = date.today().isoformat()
+        playing_set = {w.id for w in playing}
+        soon = [w.id for w in upcoming if w.id not in playing_set and (w.release_date or "") > today]
 
         db.session.execute(
-            db.update(Work).where(Work.kind == "movie").values(in_theaters=Work.id.in_(playing))
+            db.update(Work)
+            .where(Work.kind == "movie")
+            .values(in_theaters=Work.id.in_(playing_set), coming_soon=Work.id.in_(soon))
         )
         now = datetime.now(timezone.utc).isoformat()
         AppState.set("now_playing_synced_at", now)
         db.session.commit()
-        return {"updated": True, "count": len(playing), "added": added, "synced_at": now}
+        return {
+            "updated": True,
+            "count": len(playing_set),
+            "coming_soon": len(soon),
+            "added": added_playing + added_upcoming,
+            "synced_at": now,
+        }
+
+
+def sync_trending_books(force=False):
+    """Atualiza os livros em alta da semana pelo Open Library (no máximo 1 vez a cada 24 h, sem force)."""
+    with _trending_lock:
+        fresh, last = _is_fresh("trending_books_synced_at", TRENDING_MAX_AGE)
+        if fresh and not force:
+            return {"updated": False, "reason": "fresh", "synced_at": last}
+        try:
+            books = openlibrary.trending(limit=20)
+        except openlibrary.OpenLibraryError:
+            abort(502, description=EXTERNAL_DOWN["openlibrary"])
+
+        ranked, added = [], 0
+        for book in books:
+            work = db.session.execute(
+                db.select(Work).where(Work.source == "openlibrary", Work.external_id == book["external_id"])
+            ).scalar_one_or_none()
+            if work is None:
+                try:
+                    clean = validate_work_payload(book)
+                except HTTPException:
+                    continue
+                work = Work(**clean)
+                work.source, work.external_id = "openlibrary", book["external_id"]
+                db.session.add(work)
+                db.session.flush()
+                added += 1
+            ranked.append(work.id)
+
+        db.session.execute(db.update(Work).where(Work.kind == "book").values(trending_rank=None))
+        for rank, work_id in enumerate(dict.fromkeys(ranked), start=1):
+            db.session.execute(db.update(Work).where(Work.id == work_id).values(trending_rank=rank))
+        now = datetime.now(timezone.utc).isoformat()
+        AppState.set("trending_books_synced_at", now)
+        db.session.commit()
+        return {"updated": True, "count": len(set(ranked)), "added": added, "synced_at": now}
 
 
 def register_external_routes(app):
@@ -571,6 +679,7 @@ def register_external_routes(app):
             {
                 "tmdb_enabled": tmdb.is_configured(),
                 "now_playing_synced_at": AppState.get("now_playing_synced_at"),
+                "trending_books_synced_at": AppState.get("trending_books_synced_at"),
             }
         ), 200
 
@@ -625,6 +734,39 @@ def register_external_routes(app):
         if force and current_user() is None:
             abort(401, description="Entre na sua conta para forçar a atualização.")
         return jsonify(sync_now_playing(force=force)), 200
+
+    @app.post("/openlibrary/sync-trending")
+    def sync_trending_route():
+        data = request.get_json(silent=True) or {}
+        force = isinstance(data, dict) and data.get("force") is True
+        if force and current_user() is None:
+            abort(401, description="Entre na sua conta para forçar a atualização.")
+        return jsonify(sync_trending_books(force=force)), 200
+
+    @app.get("/works/<int:work_id>/extras")
+    def work_extras(work_id):
+        """Informações extras buscadas na hora na fonte: filmes (duração, elenco, trailer);
+        livros importados sem sinopse ou gênero são completados e salvos."""
+        work = get_work_or_404(work_id)
+        result = {}
+        if work.source == "tmdb" and tmdb.is_configured():
+            try:
+                result.update(tmdb.get_extras(work.external_id))
+            except tmdb.TMDBError:
+                abort(502, description=EXTERNAL_DOWN["tmdb"])
+        elif work.source == "openlibrary" and (work.synopsis is None or work.genre is None):
+            try:
+                details = openlibrary.get_work_details(work.external_id)
+            except openlibrary.OpenLibraryError:
+                abort(502, description=EXTERNAL_DOWN["openlibrary"])
+            if details:
+                if work.synopsis is None:
+                    work.synopsis = details["synopsis"]
+                if work.genre is None:
+                    work.genre = details["genre"]
+                db.session.commit()
+                result["work"] = row_to_dict(work_or_404(work_id, current_user()))
+        return jsonify(result), 200
 
 
 def register_auth_routes(app):

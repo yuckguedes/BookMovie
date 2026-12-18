@@ -25,7 +25,7 @@ WORK_JSON = {
 def fake_ol(monkeypatch):
     calls = []
 
-    def fake_fetch(path, params=None):
+    def fake_fetch(path, params=None, timeout=None):
         calls.append((path, params))
         if path == "/search.json":
             q = params["q"]
@@ -34,6 +34,14 @@ def fake_ol(monkeypatch):
             return {"docs": []}
         if path == "/works/OL1003040W.json":
             return WORK_JSON
+        if path == "/trending/weekly.json":
+            return {"works": [
+                {"key": "/works/OL1W", "title": "Atomic Habits", "author_name": ["James Clear"], "first_publish_year": 2016, "cover_i": 1},
+                {"key": "/works/OL1003040W", "title": "Dom Casmurro", "author_name": ["Machado de Assis"]},
+                {"key": "/authors/OL9A", "title": "não é obra"},
+            ]}
+        if path == "/works/OL1W.json":
+            return {"description": "Small habits.", "subjects": ["Self-help", "Habits"]}
         raise openlibrary.OpenLibraryError("404")
 
     monkeypatch.setattr(openlibrary, "fetch_json", fake_fetch)
@@ -136,3 +144,33 @@ def test_import_without_synopsis_when_work_json_fails(client, logged_in, fake_ol
 )
 def test_import_errors(client, logged_in, fake_ol, payload, status):
     assert client.post("/works/import", json=payload).status_code == status
+
+
+def test_sync_trending_books(app, client, logged_in, fake_ol):
+    # Dom Casmurro já está no catálogo: entra no ranking sem duplicar
+    client.post("/works/import", json={"source": "openlibrary", "external_id": "/works/OL1003040W"})
+    body = client.post("/openlibrary/sync-trending", json={}).get_json()
+    assert (body["updated"], body["count"], body["added"]) == (True, 2, 1)
+
+    trending = client.get("/works?trending=1&sort=trending_rank").get_json()
+    assert [(w["title"], w["trending_rank"]) for w in trending] == [("Atomic Habits", 1), ("Dom Casmurro", 2)]
+    assert trending[0]["synopsis"] is None  # o ranking não traz sinopse
+
+    # Logo depois não consulta de novo; com force e login, sim
+    assert client.post("/openlibrary/sync-trending", json={}).get_json()["reason"] == "fresh"
+    assert client.post("/openlibrary/sync-trending", json={"force": True}).get_json()["updated"] is True
+    assert client.get("/config").get_json()["trending_books_synced_at"] is not None
+
+
+def test_sync_trending_force_requires_login(client, fake_ol):
+    assert client.post("/openlibrary/sync-trending", json={"force": True}).status_code == 401
+
+
+def test_book_extras_fill_missing_synopsis_and_genre(client, logged_in, fake_ol):
+    client.post("/openlibrary/sync-trending", json={})
+    book = client.get("/works?trending=1&sort=trending_rank").get_json()[0]
+    extras = client.get(f"/works/{book['id']}/extras").get_json()
+    assert extras["work"]["synopsis"] == "Small habits."
+    assert extras["work"]["genre"] == "Autoajuda"
+    # Já completo: não consulta de novo
+    assert client.get(f"/works/{book['id']}/extras").get_json() == {}

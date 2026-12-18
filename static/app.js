@@ -24,13 +24,14 @@ const state = {
   user: null,
   route: "home",
   kind: localStorage.getItem("bookmovie.kind") || "",
-  catalog: { page: 1, q: "", genre: "", year: "", inTheaters: false, sort: "id:desc" },
+  catalog: { page: 1, q: "", genre: "", year: "", special: "", sort: "id:desc" },
   listTab: "",
   listPage: 1,
   current: null, // obra aberta no diálogo de detalhes
-  config: { tmdb_enabled: false, now_playing_synced_at: null },
+  config: { tmdb_enabled: false, now_playing_synced_at: null, trending_books_synced_at: null },
   searchSource: "openlibrary",
-  syncTried: false,
+  syncTried: {},
+  extras: {}, // extras já carregados por obra (elenco, trailer…)
   editingId: null,
   authMode: "login",
 };
@@ -102,6 +103,22 @@ function hueFor(text) {
   return hash % 360;
 }
 
+const MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+
+/** "2027-01-07" → "7 jan" (ou "7 de jan." com long=true); ano só quando não é o atual. */
+function formatDate(iso, long = false) {
+  if (!iso) return "";
+  const [y, m, d] = iso.split("-").map(Number);
+  const year = y !== new Date().getFullYear() ? ` ${y}` : "";
+  return long ? `em ${d} de ${MONTHS[m - 1]}.${year}` : `${d} ${MONTHS[m - 1]}${year}`;
+}
+
+function formatRuntime(minutes) {
+  if (!minutes) return "";
+  const hours = Math.floor(minutes / 60);
+  return hours ? `${hours}h${String(minutes % 60).padStart(2, "0")}` : `${minutes} min`;
+}
+
 function coverBackground(work) {
   const hue = hueFor(work.title);
   return `background: linear-gradient(160deg, hsl(${hue} 65% 42%), hsl(${(hue + 50) % 360} 70% 18%) 70%, #0a1020);`;
@@ -121,6 +138,8 @@ function cover(work, { badges = true } = {}) {
   }
   if (badges) {
     if (work.in_theaters) el.append(h("span", { class: "badge" }, "Em cartaz"));
+    else if (work.coming_soon) el.append(h("span", { class: "badge soon" }, `Estreia ${formatDate(work.release_date)}`));
+    else if (work.trending_rank) el.append(h("span", { class: "badge hot" }, `🔥 #${work.trending_rank}`));
     else if (!state.kind) el.append(h("span", { class: "badge", style: "background:rgba(10,16,32,.85)" }, KIND[work.kind].icon));
     if (work.avg_rating != null) el.append(h("span", { class: "score" }, `★ ${work.avg_rating.toFixed(1)}`));
     if (work.my_status) {
@@ -227,7 +246,7 @@ function setKind(kind) {
   localStorage.setItem("bookmovie.kind", kind);
   state.catalog.page = 1;
   state.catalog.genre = "";
-  if (kind === "book") state.catalog.inTheaters = false;
+  if (!SPECIALS[state.catalog.special]?.kinds.includes(kind || "all")) state.catalog.special = "";
   state.listPage = 1;
   refresh();
 }
@@ -243,6 +262,7 @@ async function refresh() {
   $("#view-home").hidden = state.route !== "home";
   $("#view-catalog").hidden = state.route !== "catalog";
   $("#view-list").hidden = state.route !== "list";
+  if (state.route !== "home") stopHeroTimer();
   try {
     if (state.route === "home") await renderHome();
     else if (state.route === "catalog") await renderCatalog();
@@ -254,24 +274,31 @@ async function refresh() {
 
 // ------------------------------------------------------------------ início
 
+/** Filtros especiais do catálogo (e para quais tipos fazem sentido). */
+const SPECIALS = {
+  "": { label: "Tudo", kinds: ["all", "movie", "book"] },
+  in_theaters: { label: "Em cartaz", kinds: ["all", "movie"], sort: "year:desc" },
+  coming_soon: { label: "Em breve nos cinemas", kinds: ["all", "movie"], sort: "release_date:asc" },
+  trending: { label: "Livros em alta", kinds: ["all", "book"], sort: "trending_rank:asc" },
+};
+
 /** Prateleiras do início para cada tipo selecionado. */
 function shelvesFor(kind) {
-  const movieShelves = [
-    { title: "Em cartaz", params: { kind: "movie", in_theaters: 1, sort: "year", order: "desc" }, empty: "Nenhum filme em cartaz no momento.", go: { inTheaters: true, sort: "year:desc" }, goKind: "movie" },
-    { title: kind ? "Lançamentos recentes" : "Lançamentos em filmes", params: { kind: "movie", sort: "year", order: "desc" }, empty: "Nenhum filme no catálogo ainda.", go: { sort: "year:desc" }, goKind: "movie" },
-  ];
-  const bookShelves = [
-    { title: kind ? "Adicionados recentemente" : "Livros adicionados recentemente", params: { kind: "book", sort: "id", order: "desc" }, empty: "bookEmpty", go: { sort: "id:desc" }, goKind: "book" },
-  ];
+  const theaters = { title: "Em cartaz", params: { kind: "movie", in_theaters: 1, sort: "year", order: "desc" }, empty: "Nenhum filme em cartaz no momento.", go: { special: "in_theaters" }, goKind: "movie" };
+  const soon = { title: "Em breve nos cinemas", params: { kind: "movie", coming_soon: 1, sort: "release_date", order: "asc" }, empty: "Nenhuma estreia anunciada para os próximos dias.", go: { special: "coming_soon" }, goKind: "movie" };
+  const trending = { title: kind ? "Em alta esta semana" : "Livros em alta", params: { kind: "book", trending: 1, sort: "trending_rank", order: "asc" }, empty: "bookEmpty", go: { special: "trending" }, goKind: "book" };
+  const releases = { title: kind ? "Lançamentos recentes" : "Lançamentos em filmes", params: { kind: "movie", released: 1, sort: "release_date", order: "desc" }, empty: "Nenhum filme no catálogo ainda.", go: { sort: "year:desc" }, goKind: "movie" };
+  const recentBooks = { title: "Adicionados recentemente", params: { kind: "book", sort: "id", order: "desc" }, empty: "bookEmpty", go: { sort: "id:desc" }, goKind: "book" };
+  const classics = { title: "Clássicos", params: { kind: "book", sort: "year", order: "asc" }, empty: "bookEmpty", go: { sort: "year:asc" }, goKind: "book" };
   const top = { title: "Mais bem avaliados", params: { kind, sort: "rating", order: "desc" }, empty: "Ainda não há notas. Avalie e apareça aqui!", go: { sort: "rating:desc" }, goKind: kind, ratedOnly: true };
-  if (kind === "movie") return [...movieShelves, top];
-  if (kind === "book") return [...bookShelves, top, { title: "Clássicos", params: { kind: "book", sort: "year", order: "asc" }, empty: "bookEmpty", go: { sort: "year:asc" }, goKind: "book" }];
-  return [...movieShelves, ...bookShelves, top];
+  if (kind === "movie") return [theaters, soon, releases, top];
+  if (kind === "book") return [trending, recentBooks, top, classics];
+  return [theaters, soon, trending, releases, top];
 }
 
 function bookEmptyState() {
   return h("div", { class: "empty" },
-    "Nenhum livro no catálogo ainda. ",
+    "Nenhum livro aqui ainda. ",
     h("button", { class: "btn small primary", type: "button", onclick: () => openAdd("search", "openlibrary") }, "📖 Buscar livros"));
 }
 
@@ -281,8 +308,7 @@ async function renderHome() {
     shelves.map((s) => api(`/works?${qs({ ...s.params, page: 1, per_page: 20 })}`))
   );
 
-  const container = $("#shelves");
-  container.replaceChildren(
+  $("#shelves").replaceChildren(
     ...shelves.map((shelf, i) => {
       let items = results[i].items;
       if (shelf.ratedOnly) items = items.filter((w) => w.avg_rating != null);
@@ -292,7 +318,9 @@ async function renderHome() {
       const seeAll = h("a", {
         href: "#/catalogo",
         onclick: () => {
-          Object.assign(state.catalog, { page: 1, q: "", genre: "", year: "", inTheaters: false, sort: "id:desc" }, shelf.go);
+          Object.assign(state.catalog, { page: 1, q: "", genre: "", year: "", special: "", sort: "id:desc" }, shelf.go);
+          const special = SPECIALS[state.catalog.special];
+          if (special?.sort) state.catalog.sort = special.sort;
           if (shelf.goKind !== state.kind) { state.kind = shelf.goKind; localStorage.setItem("bookmovie.kind", state.kind); }
         },
       }, "Ver todos");
@@ -300,54 +328,59 @@ async function renderHome() {
     })
   );
 
-  // Destaque: um filme em cartaz; na aba Livros, o livro mais recente do catálogo
-  const featured =
-    state.kind === "book"
-      ? results[0].items[0]
-      : results[0].items[0] || results.flatMap((r) => r.items)[0];
-  renderHero(featured);
-  maybeSyncNowPlaying();
+  // Destaque rotativo: filmes em cartaz com imagem larga; na aba Livros, os livros em alta
+  let featured = results[0].items;
+  if (state.kind !== "book") {
+    const withBackdrop = featured.filter((w) => w.backdrop_url);
+    featured = withBackdrop.length ? withBackdrop : featured;
+  }
+  if (!featured.length) featured = results.flatMap((r) => r.items).slice(0, 1);
+  renderHero(featured.slice(0, 6));
+
+  maybeSync("now_playing_synced_at", 12, "/tmdb/sync-now-playing", state.config.tmdb_enabled,
+    (r) => `Cinemas atualizados: ${r.count} em cartaz e ${r.coming_soon} estreias em breve.`);
+  maybeSync("trending_books_synced_at", 24, "/openlibrary/sync-trending", true,
+    (r) => `Livros em alta atualizados: ${r.count} livros.`);
 }
 
-/** Atualiza "Em cartaz" pelo TMDB quando a última sincronia tem mais de 12 h (no máximo 1 vez por visita). */
-async function maybeSyncNowPlaying() {
-  if (!state.config.tmdb_enabled || state.syncTried) return;
-  const last = state.config.now_playing_synced_at ? Date.parse(state.config.now_playing_synced_at) : 0;
-  if (Date.now() - last < 12 * 3600 * 1000) return;
-  state.syncTried = true;
+/** Atualiza uma lista automática (cinemas ou livros em alta) quando está velha. No máximo 1 vez por visita. */
+async function maybeSync(key, maxHours, path, enabled, message) {
+  if (!enabled || state.syncTried[key]) return;
+  const last = state.config[key] ? Date.parse(state.config[key]) : 0;
+  if (Date.now() - last < maxHours * 3600 * 1000) return;
+  state.syncTried[key] = true;
   try {
-    const result = await api("/tmdb/sync-now-playing", { method: "POST", body: {} });
-    if (result.synced_at) state.config.now_playing_synced_at = result.synced_at;
+    const result = await api(path, { method: "POST", body: {} });
+    if (result.synced_at) state.config[key] = result.synced_at;
     if (result.updated) {
-      toast(`Em cartaz atualizado: ${result.count} filmes nos cinemas.`);
+      toast(message(result));
       if (state.route === "home") renderHome();
     }
   } catch {
-    /* sem rede ou TMDB fora do ar: a tela segue com o que já tem */
+    /* sem rede ou fonte fora do ar: a tela segue com o que já tem */
   }
 }
 
-function renderHero(work) {
-  const hero = $("#hero");
-  if (!work) {
-    hero.replaceChildren(
-      h("div", { class: "hero-content" },
-        h("span", { class: "kicker" }, "Bem-vindo"),
-        h("h1", {}, state.kind === "book" ? "Sua estante de livros" : "Seu catálogo de filmes e livros"),
-        h("p", {}, state.kind === "book"
-          ? "Busque livros no Open Library e monte sua estante: o que quer ler, o que está lendo e o que já leu."
-          : "Busque filmes no TMDB e livros no Open Library para começar."),
-        h("div", { class: "actions" },
-          h("button", { class: "btn primary", type: "button", onclick: () => openAdd("search", state.kind === "book" ? "openlibrary" : undefined) }, state.kind === "book" ? "📖 Buscar livros" : "+ Adicionar")))
-    );
-    return;
-  }
+// ------------------------------------------------------------------ destaque rotativo
+
+const HERO_INTERVAL = 7000;
+let heroTimer = null;
+
+function stopHeroTimer() {
+  clearInterval(heroTimer);
+  heroTimer = null;
+}
+
+function heroSlide(work) {
   const k = KIND[work.kind];
   const bg = h("div", { class: "hero-bg", style: coverBackground(work) });
-  const heroImage = work.backdrop_url || work.cover_url;
-  if (heroImage) bg.style.backgroundImage = `url("${encodeURI(heroImage)}")`;
-  const kicker = work.in_theaters ? "Em cartaz nos cinemas" : work.kind === "book" ? "Livro em destaque" : "Lançamento";
-  hero.replaceChildren(
+  const image = work.backdrop_url || work.cover_url;
+  if (image) bg.style.backgroundImage = `url("${encodeURI(image)}")`;
+  const kicker = work.in_theaters ? "Em cartaz nos cinemas"
+    : work.coming_soon ? `Estreia ${formatDate(work.release_date, true)}`
+    : work.trending_rank ? `#${work.trending_rank} em alta esta semana`
+    : work.kind === "book" ? "Livro em destaque" : "Lançamento";
+  return h("div", { class: "hero-slide", role: "group", "aria-roledescription": "slide", "aria-label": work.title },
     bg,
     h("div", { class: "hero-content" },
       h("span", { class: "kicker" }, kicker),
@@ -360,8 +393,59 @@ function renderHero(work) {
         h("button", { class: "btn primary", type: "button", onclick: () => openWork(work.id) }, "Ver detalhes"),
         work.my_status
           ? h("button", { class: "btn ghost", type: "button", onclick: () => openWork(work.id) }, `${STATUS_ICON[work.my_status]} ${k.status[work.my_status]}`)
-          : h("button", { class: "btn ghost", type: "button", onclick: () => setEntry(work.id, { status: "want" }) }, `+ ${k.status.want}`)))
-  );
+          : h("button", { class: "btn ghost", type: "button", onclick: () => setEntry(work.id, { status: "want" }) }, `+ ${k.status.want}`))));
+}
+
+function renderHero(items) {
+  stopHeroTimer();
+  const hero = $("#hero");
+  if (!items.length) {
+    hero.replaceChildren(
+      h("div", { class: "hero-slide active" },
+        h("div", { class: "hero-content" },
+          h("span", { class: "kicker" }, "Bem-vindo"),
+          h("h1", {}, state.kind === "book" ? "Sua estante de livros" : "Seu catálogo de filmes e livros"),
+          h("p", {}, state.kind === "book"
+            ? "Busque livros no Open Library e monte sua estante: o que quer ler, o que está lendo e o que já leu."
+            : "Busque filmes no TMDB e livros no Open Library para começar."),
+          h("div", { class: "actions" },
+            h("button", { class: "btn primary", type: "button", onclick: () => openAdd("search", state.kind === "book" ? "openlibrary" : undefined) }, state.kind === "book" ? "📖 Buscar livros" : "+ Adicionar"))))
+    );
+    return;
+  }
+
+  const slides = items.map(heroSlide);
+  let index = 0;
+  const dots = items.map((work, i) =>
+    h("button", { class: "dot", type: "button", "aria-label": `Mostrar ${work.title}`, onclick: () => { show(i); restart(); } }));
+  const show = (i) => {
+    index = (i + slides.length) % slides.length;
+    slides.forEach((s, n) => {
+      s.classList.toggle("active", n === index);
+      s.inert = n !== index; // só o slide visível recebe foco/cliques
+    });
+    dots.forEach((d, n) => d.setAttribute("aria-current", n === index ? "true" : "false"));
+  };
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const restart = () => {
+    stopHeroTimer();
+    if (slides.length > 1 && !reducedMotion) heroTimer = setInterval(() => show(index + 1), HERO_INTERVAL);
+  };
+
+  const controls = slides.length > 1
+    ? h("div", { class: "hero-controls" },
+        h("button", { class: "hero-arrow", type: "button", "aria-label": "Anterior", onclick: () => { show(index - 1); restart(); } }, "‹"),
+        h("div", { class: "dots" }, dots),
+        h("button", { class: "hero-arrow", type: "button", "aria-label": "Próximo", onclick: () => { show(index + 1); restart(); } }, "›"))
+    : null;
+
+  hero.replaceChildren(...slides, controls);
+  hero.onmouseenter = stopHeroTimer;
+  hero.onmouseleave = restart;
+  hero.onfocusin = stopHeroTimer;
+  hero.onfocusout = (ev) => { if (!hero.contains(ev.relatedTarget)) restart(); };
+  show(0);
+  restart();
 }
 
 // ------------------------------------------------------------------ catálogo
@@ -378,11 +462,15 @@ async function loadGenres() {
 
 async function renderCatalog() {
   const c = state.catalog;
-  $("#catalog-title").textContent = state.kind ? KIND[state.kind].many : "Catálogo";
+  const kindKey = state.kind || "all";
+  $("#catalog-title").textContent = c.special ? SPECIALS[c.special].label : state.kind ? KIND[state.kind].many : "Catálogo";
   $("#f-year").value = c.year;
   $("#f-sort").value = c.sort;
-  $("#f-theaters").checked = c.inTheaters;
-  $("#f-theaters-wrap").hidden = state.kind === "book";
+  const special = $("#f-special");
+  special.replaceChildren(...Object.entries(SPECIALS)
+    .filter(([, s]) => s.kinds.includes(kindKey))
+    .map(([value, s]) => h("option", { value }, value ? s.label : "Todo o catálogo")));
+  special.value = c.special;
   const chip = $("#f-query");
   chip.hidden = !c.q;
   chip.replaceChildren(`Busca: “${c.q}”`, h("button", {
@@ -394,12 +482,12 @@ async function renderCatalog() {
   const [sort, order] = c.sort.split(":");
   const data = await api(`/works?${qs({
     kind: state.kind, q: c.q, genre: c.genre, year: c.year,
-    in_theaters: c.inTheaters && state.kind !== "book" ? 1 : "",
+    [c.special]: c.special ? 1 : "",
     sort, order, page: c.page, per_page: PER_PAGE,
   })}`);
 
   const grid = $("#catalog-grid");
-  if (!data.items.length && state.kind === "book" && !c.q && !c.genre && !c.year) grid.replaceChildren(bookEmptyState());
+  if (!data.items.length && state.kind === "book" && !c.q && !c.genre && !c.year && !c.special) grid.replaceChildren(bookEmptyState());
   else fillCards(grid, data.items, "Nada encontrado com esses filtros.");
   renderPager($("#catalog-pager"), data, (page) => { c.page = page; renderCatalog(); });
 }
@@ -419,7 +507,12 @@ function bindCatalogFilters() {
   $("#f-genre").addEventListener("change", (e) => { c.genre = e.target.value; c.page = 1; renderCatalog(); });
   $("#f-year").addEventListener("input", (e) => { c.year = e.target.value; c.page = 1; renderCatalog(); });
   $("#f-sort").addEventListener("change", (e) => { c.sort = e.target.value; c.page = 1; renderCatalog(); });
-  $("#f-theaters").addEventListener("change", (e) => { c.inTheaters = e.target.checked; c.page = 1; renderCatalog(); });
+  $("#f-special").addEventListener("change", (e) => {
+    c.special = e.target.value;
+    c.sort = SPECIALS[c.special].sort || "id:desc";
+    c.page = 1;
+    renderCatalog();
+  });
   $("#search-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
     c.q = $("#search").value.trim();
@@ -495,9 +588,63 @@ async function openWork(id) {
     renderDetail();
     const dialog = $("#work-dialog");
     if (!dialog.open) dialog.showModal();
+    loadExtras(state.current);
   } catch (err) {
     toast(err.message, true);
   }
+}
+
+/** Busca na fonte o que não fica guardado (elenco, trailer, duração) ou completa um livro sem sinopse. */
+async function loadExtras(work) {
+  const needed = (work.source === "tmdb" && state.config.tmdb_enabled)
+    || (work.source === "openlibrary" && (!work.synopsis || !work.genre));
+  if (!needed || state.extras[work.id]) return;
+  state.extras[work.id] = { loading: true };
+  renderDetailIfShowing(work.id);
+  try {
+    const extras = await api(`/works/${work.id}/extras`);
+    state.extras[work.id] = extras;
+    if (extras.work && state.current?.id === work.id) state.current = extras.work;
+  } catch {
+    delete state.extras[work.id]; // tenta de novo numa próxima abertura
+  }
+  renderDetailIfShowing(work.id);
+}
+
+function renderDetailIfShowing(id) {
+  if (state.current?.id === id && $("#work-dialog").open) renderDetail();
+}
+
+function trailerBlock(trailer, title) {
+  const box = h("div", { class: "trailer" });
+  const play = h("button", { class: "trailer-play", type: "button", "aria-label": `Assistir ao trailer de ${title}` },
+    h("img", { src: `https://i.ytimg.com/vi/${encodeURIComponent(trailer.key)}/hqdefault.jpg`, alt: "", loading: "lazy" }),
+    h("span", { class: "play-icon" }, "▶"),
+    h("span", { class: "trailer-label" }, trailer.language === "pt" ? "Trailer" : "Trailer (original)"));
+  play.addEventListener("click", () => {
+    // O vídeo só é carregado quando a pessoa pede (sem cookies do YouTube até lá)
+    box.replaceChildren(h("iframe", {
+      src: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(trailer.key)}?autoplay=1&rel=0`,
+      title: `Trailer de ${title}`,
+      allow: "autoplay; encrypted-media; picture-in-picture; fullscreen",
+      allowfullscreen: "",
+      referrerpolicy: "strict-origin-when-cross-origin",
+    }));
+  });
+  box.append(play);
+  return box;
+}
+
+function castBlock(cast) {
+  return h("div", {},
+    h("div", { class: "section-label" }, "Elenco"),
+    h("div", { class: "cast" }, cast.map((person) =>
+      h("div", { class: "person" },
+        person.photo_url
+          ? h("img", { src: person.photo_url, alt: "", loading: "lazy", referrerpolicy: "no-referrer" })
+          : h("span", { class: "no-photo", "aria-hidden": "true" }, person.name.charAt(0)),
+        h("strong", {}, person.name),
+        person.character ? h("span", {}, person.character) : null))));
 }
 
 function starWidget(rating, onPick) {
@@ -560,7 +707,10 @@ function renderDetail() {
             : null)));
   }
 
-  const meta = [w.year, w.genre, `${k.creator}: ${w.creator}`, w.pages ? `${w.pages} páginas` : null].filter(Boolean).join(" · ");
+  const extras = state.extras[w.id] || {};
+  const meta = [
+    w.year, w.genre, formatRuntime(extras.runtime), `${k.creator}: ${w.creator}`, w.pages ? `${w.pages} páginas` : null,
+  ].filter(Boolean).join(" · ");
   const sourceLink = {
     openlibrary: ["Open Library", `https://openlibrary.org${w.external_id}`],
     tmdb: ["TMDB", `https://www.themoviedb.org/movie/${w.external_id}`],
@@ -582,11 +732,15 @@ function renderDetail() {
         h("div", {},
           h("span", { class: "kind-tag" }, `${k.icon} ${k.one}`),
           w.in_theaters ? h("span", { class: "chip", style: "color:var(--accent-2);margin-left:.5rem" }, "🎟 Em cartaz") : null,
+          w.coming_soon ? h("span", { class: "chip", style: "color:var(--gold);margin-left:.5rem" }, `📅 Estreia ${formatDate(w.release_date, true)}`) : null,
+          w.trending_rank ? h("span", { class: "chip", style: "color:#fb923c;margin-left:.5rem" }, `🔥 #${w.trending_rank} em alta`) : null,
           h("h2", { style: "margin-top:.4rem" }, w.title),
           h("div", { class: "meta" }, meta)),
         community,
-        w.synopsis ? h("p", { class: "synopsis" }, w.synopsis) : null,
+        w.synopsis ? h("p", { class: "synopsis" }, w.synopsis) : extras.loading ? h("p", { class: "muted" }, "Carregando detalhes…") : null,
+        extras.trailer ? trailerBlock(extras.trailer, w.title) : null,
         personal,
+        extras.cast?.length ? castBlock(extras.cast) : extras.loading && w.source === "tmdb" ? h("p", { class: "muted" }, "Carregando elenco e trailer…") : null,
         source,
         manage))
   );
@@ -794,6 +948,10 @@ async function deleteWork(work) {
 // ------------------------------------------------------------------ início da página
 
 function bindDialogs() {
+  // Fechar a janela do filme para o trailer (senão o vídeo segue tocando escondido)
+  $("#work-dialog").addEventListener("close", () => {
+    for (const frame of document.querySelectorAll("#work-detail iframe")) frame.remove();
+  });
   for (const dialog of document.querySelectorAll("dialog")) {
     dialog.addEventListener("click", (ev) => {
       if (ev.target.closest("[data-close]")) { dialog.close(); return; }

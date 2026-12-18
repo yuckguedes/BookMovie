@@ -1,11 +1,13 @@
 """Integração com o TMDB. A rede é simulada: os testes não acessam a internet."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
 import tmdb
 from models import AppState, Work, db
+
+FUTURE = f"{date.today().year + 1}-01-07"  # estreia no ano que vem
 
 GENRES = {"genres": [{"id": 878, "name": "Ficção científica"}, {"id": 12, "name": "Aventura"}, {"id": 18, "name": "Drama"}]}
 
@@ -16,14 +18,45 @@ MOVIES = {
         "poster_path": "/p2.jpg", "backdrop_path": "/b2.jpg",
         "genres": [{"id": 878, "name": "Ficção científica"}],
         "credits": {"crew": [{"job": "Producer", "name": "Fulano"}, {"job": "Director", "name": "Denis Villeneuve"}]},
+        "release_dates": {"results": [
+            {"iso_3166_1": "US", "release_dates": [{"type": 3, "release_date": "2024-03-01T00:00:00.000Z"}]},
+            {"iso_3166_1": "BR", "release_dates": [
+                {"type": 1, "release_date": "2024-02-15T00:00:00.000Z"},
+                {"type": 3, "release_date": "2024-02-29T00:00:00.000Z"},
+            ]},
+        ]},
     },
     "1000": {
         "id": 1000, "title": "Filme Novo", "original_title": "New Movie",
         "release_date": "2026-12-01", "overview": "", "poster_path": None, "backdrop_path": None,
         "genres": [], "credits": {"crew": []},
     },
+    # Próximas estreias: uma futura e uma cuja data já passou
+    "2000": {
+        "id": 2000, "title": "Estreia Futura", "release_date": FUTURE,
+        "genres": [{"id": 18, "name": "Drama"}], "credits": {"crew": [{"job": "Director", "name": "Ana Lima"}]},
+        "release_dates": {"results": [{"iso_3166_1": "BR", "release_dates": [{"type": 3, "release_date": f"{FUTURE}T00:00:00.000Z"}]}]},
+    },
+    "2001": {
+        "id": 2001, "title": "Já Estreou", "release_date": "2000-01-01",
+        "genres": [], "credits": {"crew": [{"job": "Director", "name": "Beto"}]},
+    },
 }
 NOW_PLAYING = ["693134", "1000"]
+UPCOMING = ["2000", "2001", "1000"]  # "1000" também está em cartaz: não conta como "em breve"
+EXTRAS = {
+    "runtime": 166,
+    "credits": {"cast": [
+        {"name": "Timothée Chalamet", "character": "Paul Atreides", "profile_path": "/tc.jpg"},
+        {"name": "Zendaya", "character": "Chani", "profile_path": None},
+    ]},
+    "videos": {"results": [
+        {"type": "Featurette", "site": "YouTube", "iso_639_1": "pt", "key": "feat"},
+        {"type": "Trailer", "site": "Vimeo", "iso_639_1": "pt", "key": "vimeo"},
+        {"type": "Trailer", "site": "YouTube", "iso_639_1": "en", "key": "trailer-en"},
+        {"type": "Trailer", "site": "YouTube", "iso_639_1": "pt", "key": "trailer-pt"},
+    ]},
+}
 
 
 @pytest.fixture
@@ -43,6 +76,10 @@ def fake_tmdb(monkeypatch):
             ]}
         if path == "/movie/now_playing":
             return {"results": [{"id": int(i)} for i in NOW_PLAYING]}
+        if path == "/movie/upcoming":
+            return {"results": [{"id": int(i)} for i in UPCOMING]}
+        if path.startswith("/movie/") and "videos" in (params or {}).get("append_to_response", ""):
+            return EXTRAS
         if path.startswith("/movie/"):
             movie_id = path.split("/")[-1]
             if movie_id in MOVIES:
@@ -63,17 +100,19 @@ def test_get_movie_normalizes_details(app, fake_tmdb):
         assert movie["genre"] == "Ficção Científica"
         assert movie["cover_url"] == "https://image.tmdb.org/t/p/w500/p2.jpg"
         assert movie["backdrop_url"] == "https://image.tmdb.org/t/p/w1280/b2.jpg"
+        assert movie["release_date"] == "2024-02-29"  # estreia nos cinemas do Brasil (tipo 3)
 
         empty = tmdb.get_movie("1000")
         assert (empty["creator"], empty["genre"], empty["synopsis"], empty["cover_url"]) == (
             "Direção desconhecida", None, None, None)
+        assert empty["release_date"] == "2026-12-01"  # sem data do Brasil: usa a original
         assert tmdb.get_movie("999") is None
         assert tmdb.get_movie("abc") is None
 
 
 def test_config_endpoint(client):
     body = client.get("/config").get_json()
-    assert body == {"tmdb_enabled": True, "now_playing_synced_at": None}
+    assert body == {"tmdb_enabled": True, "now_playing_synced_at": None, "trending_books_synced_at": None}
 
 
 def test_search_movies(client, fake_tmdb):
@@ -143,10 +182,14 @@ def test_sync_now_playing(app, client, make_work, fake_tmdb):
     res = client.post("/tmdb/sync-now-playing", json={})
     body = res.get_json()
     assert res.status_code == 200
-    assert (body["updated"], body["count"], body["added"]) == (True, 2, 2)
+    assert (body["updated"], body["count"], body["coming_soon"], body["added"]) == (True, 2, 1, 4)
 
     playing = client.get("/works?in_theaters=1").get_json()
     assert sorted(w["title"] for w in playing) == ["Duna: Parte Dois", "Filme Novo"]
+    soon = client.get("/works?coming_soon=1").get_json()
+    assert [(w["title"], w["release_date"]) for w in soon] == [("Estreia Futura", FUTURE)]
+    released = client.get("/works?kind=movie&released=1").get_json()
+    assert "Estreia Futura" not in [w["title"] for w in released]
     assert client.get(f"/works/{old['id']}").get_json()["in_theaters"] is False
     assert client.get("/config").get_json()["now_playing_synced_at"] == body["synced_at"]
 
@@ -181,6 +224,7 @@ def test_sync_without_token(app, client):
 
 def test_sync_skips_movies_that_fail(app, client, fake_tmdb, monkeypatch):
     monkeypatch.setattr(tmdb, "now_playing", lambda pages=1: ["693134", "999"])
+    monkeypatch.setattr(tmdb, "upcoming", lambda pages=1: [])
     body = client.post("/tmdb/sync-now-playing", json={}).get_json()
     assert (body["count"], body["added"]) == (1, 1)
     with app.app_context():
@@ -200,3 +244,43 @@ def test_load_env_file(tmp_path, monkeypatch):
     assert os.environ["BM_TESTE_A"] == "valor a"
     assert os.environ["BM_TESTE_B"] == "já definido"
     monkeypatch.delenv("BM_TESTE_A")
+
+
+def test_sync_fills_missing_release_date_of_existing_movies(app, client, logged_in, fake_tmdb):
+    client.post("/works/import", json={"source": "tmdb", "external_id": "693134"})
+    with app.app_context():
+        work = db.session.execute(db.select(Work).where(Work.external_id == "693134")).scalar_one()
+        work.release_date = None  # como os importados antes desta versão
+        db.session.commit()
+    client.post("/tmdb/sync-now-playing", json={})
+    movie = client.get("/works?in_theaters=1&sort=title").get_json()[0]
+    assert movie["release_date"] == "2024-02-29"
+
+
+def test_movie_extras(client, logged_in, fake_tmdb):
+    wid = client.post("/works/import", json={"source": "tmdb", "external_id": "693134"}).get_json()["id"]
+    tmdb._extras_cache.clear()
+    extras = client.get(f"/works/{wid}/extras").get_json()
+    assert extras["runtime"] == 166
+    assert extras["cast"][0] == {
+        "name": "Timothée Chalamet", "character": "Paul Atreides",
+        "photo_url": "https://image.tmdb.org/t/p/w185/tc.jpg",
+    }
+    assert extras["cast"][1]["photo_url"] is None
+    assert extras["trailer"]["key"] == "trailer-pt"  # trailer em português tem prioridade
+
+    # Segunda vez vem da memória, sem consultar o TMDB
+    calls = len(fake_tmdb)
+    client.get(f"/works/{wid}/extras")
+    assert len(fake_tmdb) == calls
+
+
+def test_pick_trailer_fallbacks():
+    assert tmdb._pick_trailer([{"type": "Teaser", "site": "YouTube", "iso_639_1": "en", "key": "t"}])["key"] == "t"
+    assert tmdb._pick_trailer([{"type": "Clip", "site": "YouTube", "key": "c"}]) is None
+
+
+def test_extras_for_manual_work_is_empty(client, make_work):
+    wid = make_work().get_json()["id"]
+    assert client.get(f"/works/{wid}/extras").get_json() == {}
+    assert client.get("/works/999/extras").status_code == 404

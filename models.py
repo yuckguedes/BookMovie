@@ -30,7 +30,10 @@ class Work(db.Model):
     cover_url = db.Column(db.String(500), nullable=True)
     backdrop_url = db.Column(db.String(500), nullable=True)  # imagem larga (destaque da tela inicial)
     pages =db.Column(db.Integer, nullable=True)  # só livros
-    in_theaters = db.Column(db.Boolean, nullable=False, default=False)  # só filmes
+    in_theaters = db.Column(db.Boolean, nullable=False, default=False, server_default="0")  # só filmes
+    coming_soon = db.Column(db.Boolean, nullable=False, default=False, server_default="0")  # só filmes: estreia em breve no Brasil
+    release_date = db.Column(db.String(10), nullable=True)  # AAAA-MM-DD; filmes: estreia no Brasil
+    trending_rank = db.Column(db.Integer, nullable=True)  # só livros: posição em "em alta" (1 = primeiro)
     # Origem dos dados quando importado de uma fonte externa (ex.: "openlibrary", "/works/OL45883W")
     source = db.Column(db.String(20), nullable=True)
     external_id = db.Column(db.String(64), nullable=True)
@@ -49,6 +52,9 @@ class Work(db.Model):
             "backdrop_url": self.backdrop_url,
             "pages": self.pages,
             "in_theaters": bool(self.in_theaters),
+            "coming_soon": bool(self.coming_soon),
+            "release_date": self.release_date,
+            "trending_rank": self.trending_rank,
             "source": self.source,
             "external_id": self.external_id,
             "avg_rating": round(avg_rating, 1) if avg_rating is not None else None,
@@ -109,7 +115,12 @@ class AppState(db.Model):
 # ---------------------------------------------------------------- migração
 
 # Colunas adicionadas em `works` depois da criação da tabela: (nome, DDL do ALTER TABLE)
-_WORK_NEW_COLUMNS = (("backdrop_url", "VARCHAR(500)"),)
+_WORK_NEW_COLUMNS = (
+    ("backdrop_url", "VARCHAR(500)"),
+    ("coming_soon", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("release_date", "VARCHAR(10)"),
+    ("trending_rank", "INTEGER"),
+)
 
 def _table_columns(name):
     inspector = db.inspect(db.engine)

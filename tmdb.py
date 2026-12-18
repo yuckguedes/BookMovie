@@ -5,6 +5,7 @@ Este produto usa a API do TMDB, mas não é endossado nem certificado pelo TMDB.
 """
 
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -13,6 +14,7 @@ from flask import current_app
 
 BASE_URL = "https://api.themoviedb.org/3"
 POSTER_URL = "https://image.tmdb.org/t/p/w500{}"
+PROFILE_URL = "https://image.tmdb.org/t/p/w185{}"
 BACKDROP_URL = "https://image.tmdb.org/t/p/w1280{}"
 LANGUAGE = "pt-BR"
 REGION = "BR"
@@ -20,7 +22,10 @@ USER_AGENT = "BookMovie/0.1 (projeto pessoal)"
 TIMEOUT = 15
 ATTEMPTS = 2
 
+EXTRAS_MAX_AGE = 24 * 3600  # segundos
+
 _genre_cache = {}
+_extras_cache = {}  # id -> (momento, dados)
 
 
 class TMDBError(Exception):
@@ -118,7 +123,7 @@ def get_movie(movie_id):
     if not str(movie_id).isdigit():
         return None
     try:
-        data = fetch_json(f"/movie/{movie_id}", {"language": LANGUAGE, "append_to_response": "credits"})
+        data = fetch_json(f"/movie/{movie_id}", {"language": LANGUAGE, "append_to_response": "credits,release_dates"})
     except TMDBError as exc:
         if "404" in str(exc):
             return None
@@ -129,13 +134,79 @@ def get_movie(movie_id):
     crew = (data.get("credits") or {}).get("crew") or []
     directors = [c["name"] for c in crew if c.get("job") == "Director" and c.get("name")]
     movie["creator"] = " e ".join(directors[:3])[:150] or "Direção desconhecida"
+    movie["release_date"] = brazil_release_date(data)
     return movie
+
+
+def brazil_release_date(data):
+    """Data de estreia nos cinemas do Brasil (AAAA-MM-DD); se não houver, a data de lançamento original."""
+    dates = []
+    for country in (data.get("release_dates") or {}).get("results") or []:
+        if country.get("iso_3166_1") != REGION:
+            continue
+        for entry in country.get("release_dates") or []:
+            # 3 = cinema; 2 = cinema em circuito limitado
+            if entry.get("type") in (2, 3) and isinstance(entry.get("release_date"), str):
+                dates.append((entry["type"] != 3, entry["release_date"][:10]))
+    if dates:
+        return sorted(dates)[0][1]
+    release = data.get("release_date")
+    return release[:10] if isinstance(release, str) and len(release) >= 10 else None
+
+
+def _pick_trailer(videos):
+    """Melhor vídeo do YouTube: trailer em português, depois em inglês, depois teaser."""
+    youtube = [v for v in videos if v.get("site") == "YouTube" and v.get("key")]
+    for kind in ("Trailer", "Teaser"):
+        for lang in ("pt", "en", None):
+            for v in youtube:
+                if v.get("type") == kind and (lang is None or v.get("iso_639_1") == lang):
+                    return {"key": v["key"], "name": v.get("name"), "language": v.get("iso_639_1")}
+    return None
+
+
+def get_extras(movie_id):
+    """Duração, elenco principal e trailer. Guardado em memória por 24 h."""
+    movie_id = str(movie_id)
+    cached = _extras_cache.get(movie_id)
+    if cached and time.time() - cached[0] < EXTRAS_MAX_AGE:
+        return cached[1]
+    data = fetch_json(f"/movie/{movie_id}", {
+        "language": LANGUAGE,
+        "append_to_response": "credits,videos",
+        "include_video_language": "pt,en",
+    })
+    cast = [
+        {
+            "name": c.get("name"),
+            "character": c.get("character") or None,
+            "photo_url": _image(PROFILE_URL, c.get("profile_path")),
+        }
+        for c in ((data.get("credits") or {}).get("cast") or [])[:10]
+        if c.get("name")
+    ]
+    extras = {
+        "runtime": data.get("runtime") or None,
+        "cast": cast,
+        "trailer": _pick_trailer((data.get("videos") or {}).get("results") or []),
+    }
+    _extras_cache[movie_id] = (time.time(), extras)
+    return extras
+
+
+def _list_ids(path, pages):
+    ids = []
+    for page in range(1, pages + 1):
+        data = fetch_json(path, {"language": LANGUAGE, "region": REGION, "page": page})
+        ids += [str(r["id"]) for r in data.get("results", []) if r.get("id")]
+    return list(dict.fromkeys(ids))
 
 
 def now_playing(pages=1):
     """IDs dos filmes em cartaz no Brasil, na ordem de popularidade do TMDB."""
-    ids = []
-    for page in range(1, pages + 1):
-        data = fetch_json("/movie/now_playing", {"language": LANGUAGE, "region": REGION, "page": page})
-        ids += [str(r["id"]) for r in data.get("results", []) if r.get("id")]
-    return list(dict.fromkeys(ids))
+    return _list_ids("/movie/now_playing", pages)
+
+
+def upcoming(pages=1):
+    """IDs das próximas estreias nos cinemas do Brasil."""
+    return _list_ids("/movie/upcoming", pages)

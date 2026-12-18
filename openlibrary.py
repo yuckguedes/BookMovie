@@ -51,7 +51,7 @@ class OpenLibraryError(Exception):
     """Falha ao falar com o Open Library (rede, tempo esgotado ou resposta inválida)."""
 
 
-def fetch_json(path, params=None):
+def fetch_json(path, params=None, timeout=None):
     url = BASE_URL + path
     if params:
         url += "?" + urllib.parse.urlencode(params)
@@ -60,7 +60,7 @@ def fetch_json(path, params=None):
     # O Open Library às vezes demora no primeiro contato; uma nova tentativa costuma resolver.
     for _ in range(ATTEMPTS):
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
+            with urllib.request.urlopen(req, timeout=timeout or TIMEOUT) as res:
                 return json.load(res)
         except urllib.error.HTTPError as exc:
             if exc.code < 500:
@@ -142,3 +142,23 @@ def get_book(work_id):
     except OpenLibraryError:
         book["synopsis"] = None  # a sinopse é opcional; segue sem ela
     return book
+
+
+def trending(limit=20):
+    """Livros mais procurados da semana no Open Library, em ordem (sem sinopse)."""
+    data = fetch_json("/trending/weekly.json", {"limit": limit}, timeout=40)  # essa lista costuma demorar
+    works = data.get("works") if isinstance(data, dict) else None
+    if not isinstance(works, list):
+        raise OpenLibraryError("Resposta inesperada do Open Library.")
+    books = [normalize_doc(w) for w in works if isinstance(w, dict) and w.get("key") and w.get("title")]
+    return [b for b in books if WORK_ID_RE.match(b["external_id"])]
+
+
+def get_work_details(work_id):
+    """Sinopse e gênero de uma obra (uma única consulta). Usado para completar livros que vieram sem eles."""
+    if not WORK_ID_RE.match(work_id or ""):
+        return None
+    work = fetch_json(f"{work_id}.json")
+    if not isinstance(work, dict):
+        return None
+    return {"synopsis": clean_description(work.get("description")), "genre": guess_genre(work.get("subjects"))}
