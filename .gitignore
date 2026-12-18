@@ -1,0 +1,16 @@
+# Ambiente virtual e cache do Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Dados locais: banco, backups e chave das sessões (nunca versionar)
+instance/
+*.db
+.env
+
+# Editores e sistema
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

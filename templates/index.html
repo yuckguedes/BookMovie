@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GeFilmes</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="logo" href="#/">🎬 <span>Ge</span>Filmes</a>
+    <nav class="nav">
+      <a href="#/" data-route="home">Início</a>
+      <a href="#/catalogo" data-route="catalog">Catálogo</a>
+      <a href="#/minha-lista" data-route="list">Minha lista</a>
+    </nav>
+    <form id="search-form" class="search" role="search">
+      <input id="search" type="search" placeholder="Buscar filme ou diretor…" aria-label="Buscar filmes">
+    </form>
+    <div id="account" class="account"></div>
+  </header>
+
+  <main>
+    <!-- Início -->
+    <section id="view-home" class="view">
+      <div id="hero" class="hero"></div>
+      <section class="shelf">
+        <div class="shelf-head">
+          <h2>Em cartaz</h2>
+          <a href="#/catalogo" data-shortcut="theaters">Ver todos</a>
+        </div>
+        <div id="row-theaters" class="row"></div>
+      </section>
+      <section class="shelf">
+        <div class="shelf-head">
+          <h2>Lançamentos recentes</h2>
+          <a href="#/catalogo" data-shortcut="recent">Ver todos</a>
+        </div>
+        <div id="row-recent" class="row"></div>
+      </section>
+      <section class="shelf">
+        <div class="shelf-head">
+          <h2>Mais bem avaliados</h2>
+          <a href="#/catalogo" data-shortcut="top">Ver todos</a>
+        </div>
+        <div id="row-top" class="row"></div>
+      </section>
+    </section>
+
+    <!-- Catálogo -->
+    <section id="view-catalog" class="view" hidden>
+      <div class="page-head">
+        <h1>Catálogo</h1>
+        <button id="add-movie" class="btn primary">+ Adicionar filme</button>
+      </div>
+      <div class="filters">
+        <select id="f-genre" aria-label="Gênero"><option value="">Todos os gêneros</option></select>
+        <input id="f-year" type="number" placeholder="Ano" aria-label="Ano">
+        <select id="f-sort" aria-label="Ordenar">
+          <option value="id:asc">Adicionados primeiro</option>
+          <option value="year:desc">Mais recentes</option>
+          <option value="rating:desc">Melhor avaliados</option>
+          <option value="title:asc">Título (A–Z)</option>
+        </select>
+        <label class="check"><input id="f-theaters" type="checkbox"> Só em cartaz</label>
+        <span id="f-query" class="chip" hidden></span>
+      </div>
+      <div id="catalog-grid" class="grid"></div>
+      <div id="catalog-pager" class="pager"></div>
+    </section>
+
+    <!-- Minha lista -->
+    <section id="view-list" class="view" hidden>
+      <div class="page-head"><h1>Minha lista</h1></div>
+      <div id="list-content"></div>
+    </section>
+  </main>
+
+  <!-- Detalhes do filme -->
+  <dialog id="movie-dialog" class="dialog movie-dialog">
+    <button class="close" data-close aria-label="Fechar">✕</button>
+    <div id="movie-detail"></div>
+  </dialog>
+
+  <!-- Entrar / criar conta -->
+  <dialog id="auth-dialog" class="dialog auth-dialog">
+    <button class="close" data-close aria-label="Fechar">✕</button>
+    <div class="tabs" role="tablist">
+      <button type="button" class="tab active" data-mode="login">Entrar</button>
+      <button type="button" class="tab" data-mode="register">Criar conta</button>
+    </div>
+    <form id="auth-form" class="form">
+      <label>Usuário <input id="auth-username" autocomplete="username" required minlength="3" maxlength="30"></label>
+      <label>Senha <input id="auth-password" type="password" autocomplete="current-password" required minlength="6" maxlength="128"></label>
+      <p id="auth-error" class="form-error" hidden></p>
+      <button id="auth-submit" class="btn primary" type="submit">Entrar</button>
+      <p class="hint" id="auth-hint">Entre para dar notas e montar sua lista.</p>
+    </form>
+  </dialog>
+
+  <!-- Adicionar / editar filme -->
+  <dialog id="edit-dialog" class="dialog">
+    <button class="close" data-close aria-label="Fechar">✕</button>
+    <h2 id="edit-title">Adicionar filme</h2>
+    <form id="edit-form" class="form two-cols">
+      <label class="full">Título <input id="e-title" required maxlength="150"></label>
+      <label>Diretor <input id="e-director" required maxlength="100"></label>
+      <label>Ano <input id="e-year" type="number" required></label>
+      <label>Gênero <input id="e-genre" required maxlength="50" list="genre-options"></label>
+      <label>URL do pôster <input id="e-poster" type="url" maxlength="500" placeholder="https://…"></label>
+      <label class="full">Sinopse <textarea id="e-synopsis" rows="4" maxlength="1000"></textarea></label>
+      <label class="check full"><input id="e-theaters" type="checkbox"> Em cartaz nos cinemas</label>
+      <p id="edit-error" class="form-error full" hidden></p>
+      <div class="actions full">
+        <button type="button" class="btn ghost" data-close>Cancelar</button>
+        <button type="submit" class="btn primary">Salvar</button>
+      </div>
+    </form>
+    <datalist id="genre-options"></datalist>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
