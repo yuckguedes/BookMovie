@@ -13,7 +13,6 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import openlibrary
 import tmdb
 from models import ALLOWED_STATUS, KINDS, AppState, User, UserWork, Work, db, upgrade_schema
-from seed import seed_works
 
 NOW_PLAYING_MAX_AGE = timedelta(hours=12)
 _sync_lock = threading.Lock()
@@ -286,11 +285,6 @@ def create_app(config=None):
     register_me_routes(app)
     register_errors(app)
 
-    @app.cli.command("seed")
-    def seed_command():
-        """Adiciona os filmes de exemplo ao catálogo."""
-        print(f"{seed_works()} obra(s) adicionada(s).")
-
     @app.cli.command("sync-cinemas")
     def sync_cinemas_command():
         """Atualiza os filmes em cartaz no Brasil a partir do TMDB."""
@@ -462,7 +456,7 @@ TMDB_ID_RE = re.compile(r"^\d{1,10}$")
 
 
 def find_matching_manual_movie(movie):
-    """Filme cadastrado à mão (ou pelo seed) que é o mesmo do TMDB: mesmo ano e
+    """Filme cadastrado à mão que é o mesmo do TMDB: mesmo ano e
     mesmo título ou mesmo diretor. Assim o TMDB completa o cadastro em vez de duplicar."""
     if movie.get("year") is None:
         return None

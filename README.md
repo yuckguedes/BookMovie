@@ -27,18 +27,15 @@ TMDB_READ_TOKEN=seu_token_aqui
 
 O `.env` não vai para o git. Sem o token o site funciona, mas sem busca de filmes e sem "Em cartaz" automático.
 
-Comandos úteis:
+Comando útil:
 
 ```powershell
 flask --app app sync-cinemas   # atualiza "Em cartaz" agora
-flask --app app seed           # opcional: filmes de exemplo, para usar sem o TMDB
 ```
 
 O banco fica em `instance/bookmovie.db`. A chave das sessões de login é gerada em `instance/secret_key` na primeira execução. Para definir outra, use a variável de ambiente `BOOKMOVIE_SECRET_KEY`. A pasta `instance/` não vai para o git.
 
 Bancos da versão anterior (só filmes) são migrados sozinhos na primeira execução. As tabelas antigas ficam guardadas como `legacy_movies` e `legacy_user_movies`.
-
-A lista de filmes de exemplo em `seed.py` é estática: confira as datas e o que está em cartaz antes de usar de verdade.
 
 ## Arquivos
 
@@ -46,7 +43,6 @@ A lista de filmes de exemplo em `seed.py` é estática: confira as datas e o que
 - `models.py`: tabelas (`works`, `users`, `user_works`) e migração automática
 - `tmdb.py`: busca e importação de filmes e "Em cartaz" do TMDB
 - `openlibrary.py`: busca e importação de livros do Open Library
-- `seed.py`: filmes de exemplo
 - `templates/index.html`, `static/`: interface
 - `tests/`: testes (TMDB e Open Library são simulados; os testes nunca acessam a internet)
 

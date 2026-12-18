@@ -306,11 +306,3 @@ def test_stats_empty(client):
     body = client.get("/works/stats").get_json()
     assert body["total"] == 0
     assert body["average_rating"] is None
-
-
-def test_seed_is_idempotent(app):
-    from seed import SAMPLE_MOVIES, seed_works
-
-    with app.app_context():
-        assert seed_works() == len(SAMPLE_MOVIES)
-        assert seed_works() == 0
