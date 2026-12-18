@@ -48,10 +48,10 @@ def logged_in(register):
 
 
 @pytest.fixture
-def make_movie(client, logged_in):
+def make_work(client, logged_in):
     def _make(**overrides):
-        payload = {"title": "Matrix", "director": "Wachowski", "year": 1999, "genre": "Sci-Fi"}
+        payload = {"kind": "movie", "title": "Matrix", "creator": "Wachowski", "year": 1999, "genre": "Sci-Fi"}
         payload.update(overrides)
-        return client.post("/movies", json=payload)
+        return client.post("/works", json=payload)
 
     return _make

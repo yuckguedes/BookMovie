@@ -9,114 +9,147 @@ from sqlalchemy.orm import aliased
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from models import ALLOWED_STATUS, Movie, User, UserMovie, db, upgrade_schema
-from seed import seed_movies
+import openlibrary
+from models import ALLOWED_STATUS, KINDS, User, UserWork, Work, db, upgrade_schema
+from seed import seed_works
 
-SORT_KEYS = ("title", "director", "year", "rating", "genre", "id")
+SORT_KEYS = ("title", "creator", "year", "rating", "genre", "id")
 MAX_PER_PAGE = 100
-
-# Campo de texto -> (tamanho máximo, obrigatório)
-STRING_FIELDS = {"title": 150, "director": 100, "genre": 50}
-REQUIRED_FIELDS = ("title", "director", "year", "genre")
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,30}$")
+
+# Campos de texto: tamanho máximo e se pode ficar vazio (vira null)
+TEXT_FIELDS = {
+    "title": (200, False),
+    "creator": (150, False),
+    "genre": (50, True),
+    "synopsis": (2000, True),
+}
+REQUIRED_FIELDS = ("kind", "title", "creator")
 
 
 # ---------------------------------------------------------------- validação
 
-def validate_movie_payload(data, partial=False):
-    """Valida e normaliza o JSON de um filme do catálogo.
+def bad_request(message):
+    abort(400, description=message)
 
-    Retorna um dict só com os campos válidos. Aborta com 400 se algo estiver errado.
-    Com partial=True (PATCH) os campos obrigatórios não precisam estar presentes.
-    """
+
+def validate_work_payload(data, partial=False):
+    """Valida e normaliza o JSON de uma obra. Com partial=True (PATCH) nada é obrigatório."""
     if not isinstance(data, dict):
-        abort(400, description="Corpo da requisição deve ser um objeto JSON.")
-
+        bad_request("Corpo da requisição deve ser um objeto JSON.")
     if not partial:
         missing = [k for k in REQUIRED_FIELDS if k not in data]
         if missing:
-            abort(400, description=f"Campos obrigatórios: {', '.join(REQUIRED_FIELDS)}")
+            bad_request(f"Campos obrigatórios: {', '.join(REQUIRED_FIELDS)}")
 
     clean = {}
 
-    for field, max_len in STRING_FIELDS.items():
-        if field in data:
-            value = data[field]
-            if not isinstance(value, str) or not value.strip():
-                abort(400, description=f"'{field}' deve ser um texto não vazio.")
-            value = value.strip()
-            if len(value) > max_len:
-                abort(400, description=f"'{field}' deve ter no máximo {max_len} caracteres.")
-            clean[field] = value
+    if "kind" in data:
+        if data["kind"] not in KINDS:
+            bad_request("'kind' deve ser 'movie' (filme) ou 'book' (livro).")
+        clean["kind"] = data["kind"]
+
+    for field, (max_len, optional) in TEXT_FIELDS.items():
+        if field not in data:
+            continue
+        value = data[field]
+        if value is None and optional:
+            clean[field] = None
+            continue
+        if not isinstance(value, str):
+            bad_request(f"'{field}' deve ser um texto.")
+        value = value.strip()
+        if not value and not optional:
+            bad_request(f"'{field}' não pode ficar vazio.")
+        if len(value) > max_len:
+            bad_request(f"'{field}' deve ter no máximo {max_len} caracteres.")
+        clean[field] = value or None
 
     if "year" in data:
         year = data["year"]
-        if isinstance(year, bool) or not isinstance(year, int):
-            abort(400, description="'year' deve ser um número inteiro.")
-        max_year = date.today().year + 5
-        if not (1888 <= year <= max_year):
-            abort(400, description=f"'year' deve estar entre 1888 e {max_year}.")
+        if year is not None:
+            if isinstance(year, bool) or not isinstance(year, int):
+                bad_request("'year' deve ser um número inteiro.")
+            max_year = date.today().year + 5
+            if not (-3000 <= year <= max_year):
+                bad_request(f"'year' deve ser no máximo {max_year}.")
         clean["year"] = year
 
-    if "synopsis" in data:
-        value = data["synopsis"]
-        if value is not None and not isinstance(value, str):
-            abort(400, description="'synopsis' deve ser um texto.")
-        value = (value or "").strip()
-        if len(value) > 1000:
-            abort(400, description="'synopsis' deve ter no máximo 1000 caracteres.")
-        clean["synopsis"] = value or None
+    if "pages" in data:
+        pages = data["pages"]
+        if pages is not None:
+            if isinstance(pages, bool) or not isinstance(pages, int) or not (1 <= pages <= 20000):
+                bad_request("'pages' deve ser um número inteiro entre 1 e 20000.")
+        clean["pages"] = pages
 
-    if "poster_url" in data:
-        value = data["poster_url"]
+    if "cover_url" in data:
+        value = data["cover_url"]
         if value is not None and not isinstance(value, str):
-            abort(400, description="'poster_url' deve ser um texto.")
+            bad_request("'cover_url' deve ser um texto.")
         value = (value or "").strip()
         if value and not value.startswith(("http://", "https://")):
-            abort(400, description="'poster_url' deve começar com http:// ou https://.")
+            bad_request("'cover_url' deve começar com http:// ou https://.")
         if len(value) > 500:
-            abort(400, description="'poster_url' deve ter no máximo 500 caracteres.")
-        clean["poster_url"] = value or None
+            bad_request("'cover_url' deve ter no máximo 500 caracteres.")
+        clean["cover_url"] = value or None
 
     if "in_theaters" in data:
         if not isinstance(data["in_theaters"], bool):
-            abort(400, description="'in_theaters' deve ser true ou false.")
+            bad_request("'in_theaters' deve ser true ou false.")
         clean["in_theaters"] = data["in_theaters"]
 
     return clean
 
 
+def apply_kind_rules(work):
+    """Campos que só fazem sentido para um dos tipos."""
+    if work.kind == "book":
+        work.in_theaters = False
+    else:
+        work.pages = None
+
+
 def validate_entry_payload(data):
-    """Valida status/nota pessoais de um usuário para um filme."""
+    """Valida status/nota pessoais de um usuário para uma obra."""
     if not isinstance(data, dict):
-        abort(400, description="Corpo da requisição deve ser um objeto JSON.")
+        bad_request("Corpo da requisição deve ser um objeto JSON.")
     if "status" not in data and "rating" not in data:
-        abort(400, description="Informe 'status' e/ou 'rating'.")
+        bad_request("Informe 'status' e/ou 'rating'.")
 
     clean = {}
     if "status" in data:
         if data["status"] not in ALLOWED_STATUS:
-            abort(400, description=f"Status inválido. Use: {', '.join(ALLOWED_STATUS)}")
+            bad_request(f"Status inválido. Use: {', '.join(ALLOWED_STATUS)}")
         clean["status"] = data["status"]
 
     if "rating" in data:
         rating = data["rating"]
-        if rating is None:
-            clean["rating"] = None
-        else:
+        if rating is not None:
             if isinstance(rating, bool) or not isinstance(rating, (int, float)):
-                abort(400, description="'rating' deve ser um número.")
+                bad_request("'rating' deve ser um número.")
             if not (0 <= rating <= 10):
-                abort(400, description="A nota deve estar entre 0.0 e 10.0.")
-            clean["rating"] = float(rating)
+                bad_request("A nota deve estar entre 0.0 e 10.0.")
+            rating = float(rating)
+        clean["rating"] = rating
     return clean
 
 
 def get_json_body():
     data = request.get_json(silent=True)
     if data is None:
-        abort(400, description="Corpo JSON ausente ou inválido.")
+        bad_request("Corpo JSON ausente ou inválido.")
     return data
+
+
+def kind_arg():
+    kind = request.args.get("kind") or None
+    if kind is not None and kind not in KINDS:
+        bad_request("'kind' deve ser 'movie' ou 'book'.")
+    return kind
+
+
+def flag(name):
+    return request.args.get(name, "").lower() in ("1", "true", "sim")
 
 
 # ---------------------------------------------------------------- autenticação
@@ -149,45 +182,47 @@ def login_user(user):
 
 # ---------------------------------------------------------------- consultas
 
-def movie_query(user):
-    """Select de (Movie, média, nº de notas[, entrada do usuário])."""
+def work_query(user):
+    """Select de (Work, média, nº de notas[, entrada do usuário])."""
     ratings = (
         db.select(
-            UserMovie.movie_id,
-            db.func.avg(UserMovie.rating).label("avg"),
-            db.func.count(UserMovie.rating).label("cnt"),
+            UserWork.work_id,
+            db.func.avg(UserWork.rating).label("avg"),
+            db.func.count(UserWork.rating).label("cnt"),
         )
-        .group_by(UserMovie.movie_id)
+        .group_by(UserWork.work_id)
         .subquery()
     )
-    query = db.select(Movie, ratings.c.avg, ratings.c.cnt).outerjoin(
-        ratings, ratings.c.movie_id == Movie.id
+    query = db.select(Work, ratings.c.avg, ratings.c.cnt).outerjoin(
+        ratings, ratings.c.work_id == Work.id
     )
     entry = None
     if user is not None:
-        entry = aliased(UserMovie)
+        entry = aliased(UserWork)
         query = query.add_columns(entry).outerjoin(
-            entry, db.and_(entry.movie_id == Movie.id, entry.user_id == user.id)
+            entry, db.and_(entry.work_id == Work.id, entry.user_id == user.id)
         )
     return query, ratings, entry
 
 
 def row_to_dict(row):
-    movie, avg, cnt = row[0], row[1], row[2]
     entry = row[3] if len(row) > 3 else None
-    return movie.to_dict(avg_rating=avg, ratings_count=cnt, entry=entry)
+    return row[0].to_dict(avg_rating=row[1], ratings_count=row[2], entry=entry)
 
 
-def movie_or_404(movie_id, user):
-    query, _, _ = movie_query(user)
-    row = db.session.execute(query.where(Movie.id == movie_id)).first()
+def work_or_404(work_id, user):
+    query, _, _ = work_query(user)
+    row = db.session.execute(query.where(Work.id == work_id)).first()
     if row is None:
-        abort(404, description="Filme não encontrado.")
+        abort(404, description="Obra não encontrada.")
     return row
 
 
-def flag(name):
-    return request.args.get(name, "").lower() in ("1", "true", "sim")
+def get_work_or_404(work_id):
+    work = db.session.get(Work, work_id)
+    if work is None:
+        abort(404, description="Obra não encontrada.")
+    return work
 
 
 # ---------------------------------------------------------------- app
@@ -221,7 +256,8 @@ def create_app(config=None):
     with app.app_context():
         upgrade_schema()
 
-    register_routes(app)
+    register_catalog_routes(app)
+    register_external_routes(app)
     register_auth_routes(app)
     register_me_routes(app)
     register_errors(app)
@@ -229,19 +265,20 @@ def create_app(config=None):
     @app.cli.command("seed")
     def seed_command():
         """Adiciona os filmes de exemplo ao catálogo."""
-        print(f"{seed_movies()} filme(s) adicionado(s).")
+        print(f"{seed_works()} obra(s) adicionada(s).")
 
     return app
 
 
-def register_routes(app):
+def register_catalog_routes(app):
     @app.get("/")
     def index():
         return render_template("index.html")
 
-    @app.get("/movies")
-    def list_movies():
+    @app.get("/works")
+    def list_works():
         user = current_user()
+        kind = kind_arg()
         genre = request.args.get("genre")
         status = request.args.get("status")
         year = request.args.get("year", type=int)
@@ -250,34 +287,36 @@ def register_routes(app):
         order = request.args.get("order", "asc")
 
         if sort not in SORT_KEYS:
-            abort(400, description=f"'sort' inválido. Use: {', '.join(SORT_KEYS)}")
+            bad_request(f"'sort' inválido. Use: {', '.join(SORT_KEYS)}")
         if order not in ("asc", "desc"):
-            abort(400, description="'order' deve ser 'asc' ou 'desc'.")
+            bad_request("'order' deve ser 'asc' ou 'desc'.")
         if (status or flag("mine")) and user is None:
             abort(401, description="Entre na sua conta para ver sua lista.")
         if status and status not in ALLOWED_STATUS:
-            abort(400, description=f"Status inválido. Use: {', '.join(ALLOWED_STATUS)}")
+            bad_request(f"Status inválido. Use: {', '.join(ALLOWED_STATUS)}")
 
-        query, ratings, entry = movie_query(user)
+        query, ratings, entry = work_query(user)
+        if kind:
+            query = query.where(Work.kind == kind)
         if genre:
-            query = query.where(Movie.genre.ilike(f"%{genre}%"))
+            query = query.where(Work.genre.ilike(f"%{genre}%"))
         if year is not None:
-            query = query.where(Movie.year == year)
+            query = query.where(Work.year == year)
         if q:
             like = f"%{q}%"
-            query = query.where(db.or_(Movie.title.ilike(like), Movie.director.ilike(like)))
+            query = query.where(db.or_(Work.title.ilike(like), Work.creator.ilike(like)))
         if flag("in_theaters"):
-            query = query.where(Movie.in_theaters.is_(True))
+            query = query.where(Work.in_theaters.is_(True))
         if status:
             query = query.where(entry.status == status)
         elif flag("mine"):
             query = query.where(entry.id.is_not(None))
 
-        column = ratings.c.avg if sort == "rating" else getattr(Movie, sort)
+        column = ratings.c.avg if sort == "rating" else getattr(Work, sort)
         column = column.desc() if order == "desc" else column.asc()
-        if sort == "rating":
+        if sort in ("rating", "year", "genre"):
             column = column.nulls_last()
-        query = query.order_by(column, Movie.id)
+        query = query.order_by(column, Work.id)
 
         paginated = "page" in request.args or "per_page" in request.args
         if not paginated:
@@ -286,7 +325,7 @@ def register_routes(app):
         page = request.args.get("page", 1, type=int)
         per_page = request.args.get("per_page", 10, type=int)
         if page < 1 or per_page < 1 or per_page > MAX_PER_PAGE:
-            abort(400, description=f"'page' >= 1 e 'per_page' entre 1 e {MAX_PER_PAGE}.")
+            bad_request(f"'page' >= 1 e 'per_page' entre 1 e {MAX_PER_PAGE}.")
 
         total = db.session.execute(
             db.select(db.func.count()).select_from(query.order_by(None).subquery())
@@ -301,72 +340,138 @@ def register_routes(app):
             }
         ), 200
 
-    @app.get("/movies/stats")
-    def movie_stats():
-        total = db.session.execute(db.select(db.func.count(Movie.id))).scalar_one()
-        in_theaters = db.session.execute(
-            db.select(db.func.count(Movie.id)).where(Movie.in_theaters.is_(True))
-        ).scalar_one()
+    @app.get("/works/stats")
+    def work_stats():
+        kind = kind_arg()
+        only_kind = [Work.kind == kind] if kind else []
+
+        def scalar(stmt):
+            return db.session.execute(stmt).scalar_one()
+
+        by_kind = dict(db.session.execute(db.select(Work.kind, db.func.count()).group_by(Work.kind)).all())
         by_genre = dict(
             db.session.execute(
-                db.select(Movie.genre, db.func.count()).group_by(Movie.genre)
+                db.select(Work.genre, db.func.count())
+                .where(Work.genre.is_not(None), *only_kind)
+                .group_by(Work.genre)
             ).all()
         )
         avg, count = db.session.execute(
-            db.select(db.func.avg(UserMovie.rating), db.func.count(UserMovie.rating))
+            db.select(db.func.avg(UserWork.rating), db.func.count(UserWork.rating))
+            .join(Work, Work.id == UserWork.work_id)
+            .where(*only_kind)
         ).one()
         return jsonify(
             {
-                "total": total,
-                "in_theaters": in_theaters,
+                "total": scalar(db.select(db.func.count(Work.id)).where(*only_kind)),
+                "by_kind": {k: by_kind.get(k, 0) for k in KINDS},
+                "in_theaters": scalar(db.select(db.func.count(Work.id)).where(Work.in_theaters.is_(True))),
                 "by_genre": by_genre,
                 "average_rating": round(avg, 2) if avg is not None else None,
                 "ratings_count": count,
             }
         ), 200
 
-    @app.get("/movies/<int:movie_id>")
-    def get_movie(movie_id):
-        return jsonify(row_to_dict(movie_or_404(movie_id, current_user()))), 200
+    @app.get("/works/<int:work_id>")
+    def get_work(work_id):
+        return jsonify(row_to_dict(work_or_404(work_id, current_user()))), 200
 
-    @app.post("/movies")
+    @app.post("/works")
     @login_required
-    def create_movie():
-        movie = Movie(**validate_movie_payload(get_json_body()))
-        db.session.add(movie)
+    def create_work():
+        work = Work(**validate_work_payload(get_json_body()))
+        apply_kind_rules(work)
+        db.session.add(work)
         db.session.commit()
-        return jsonify(row_to_dict(movie_or_404(movie.id, current_user()))), 201
+        return jsonify(row_to_dict(work_or_404(work.id, current_user()))), 201
 
-    @app.put("/movies/<int:movie_id>")
+    @app.put("/works/<int:work_id>")
     @login_required
-    def replace_movie(movie_id):
-        movie = db.session.get(Movie, movie_id) or abort(404, description="Filme não encontrado.")
-        clean = validate_movie_payload(get_json_body())
-        clean.setdefault("synopsis", None)
-        clean.setdefault("poster_url", None)
+    def replace_work(work_id):
+        work = get_work_or_404(work_id)
+        clean = validate_work_payload(get_json_body())
+        for field in ("year", "genre", "synopsis", "cover_url", "pages"):
+            clean.setdefault(field, None)
         clean.setdefault("in_theaters", False)
         for key, value in clean.items():
-            setattr(movie, key, value)
+            setattr(work, key, value)
+        apply_kind_rules(work)
         db.session.commit()
-        return jsonify(row_to_dict(movie_or_404(movie_id, current_user()))), 200
+        return jsonify(row_to_dict(work_or_404(work_id, current_user()))), 200
 
-    @app.patch("/movies/<int:movie_id>")
+    @app.patch("/works/<int:work_id>")
     @login_required
-    def update_movie(movie_id):
-        movie = db.session.get(Movie, movie_id) or abort(404, description="Filme não encontrado.")
-        for key, value in validate_movie_payload(get_json_body(), partial=True).items():
-            setattr(movie, key, value)
+    def update_work(work_id):
+        work = get_work_or_404(work_id)
+        for key, value in validate_work_payload(get_json_body(), partial=True).items():
+            setattr(work, key, value)
+        apply_kind_rules(work)
         db.session.commit()
-        return jsonify(row_to_dict(movie_or_404(movie_id, current_user()))), 200
+        return jsonify(row_to_dict(work_or_404(work_id, current_user()))), 200
 
-    @app.delete("/movies/<int:movie_id>")
+    @app.delete("/works/<int:work_id>")
     @login_required
-    def delete_movie(movie_id):
-        movie = db.session.get(Movie, movie_id) or abort(404, description="Filme não encontrado.")
-        db.session.execute(db.delete(UserMovie).where(UserMovie.movie_id == movie_id))
-        db.session.delete(movie)
+    def delete_work(work_id):
+        work = get_work_or_404(work_id)
+        db.session.execute(db.delete(UserWork).where(UserWork.work_id == work_id))
+        db.session.delete(work)
         db.session.commit()
-        return jsonify({"message": f"Filme #{movie_id} excluído com sucesso."}), 200
+        return jsonify({"message": f"Obra #{work_id} excluída com sucesso."}), 200
+
+
+def register_external_routes(app):
+    def catalog_ids(source, external_ids):
+        if not external_ids:
+            return {}
+        rows = db.session.execute(
+            db.select(Work.external_id, Work.id).where(
+                Work.source == source, Work.external_id.in_(external_ids)
+            )
+        ).all()
+        return dict(rows)
+
+    @app.get("/external/books/search")
+    def search_external_books():
+        q = (request.args.get("q") or "").strip()
+        if len(q) < 2:
+            bad_request("Digite pelo menos 2 caracteres para buscar.")
+        try:
+            results = openlibrary.search_books(q[:200])
+        except openlibrary.OpenLibraryError:
+            abort(502, description="Não foi possível consultar o Open Library agora. Tente de novo.")
+        existing = catalog_ids("openlibrary", [r["external_id"] for r in results])
+        for r in results:
+            r["in_catalog_id"] = existing.get(r["external_id"])
+        return jsonify({"results": results}), 200
+
+    @app.post("/works/import")
+    @login_required
+    def import_work():
+        data = get_json_body()
+        source = data.get("source") if isinstance(data, dict) else None
+        external_id = data.get("external_id") if isinstance(data, dict) else None
+        if source != "openlibrary" or not isinstance(external_id, str):
+            bad_request("Informe source='openlibrary' e o 'external_id' da obra (ex.: /works/OL45883W).")
+
+        existing = db.session.execute(
+            db.select(Work.id).where(Work.source == source, Work.external_id == external_id)
+        ).scalar_one_or_none()
+        if existing is not None:
+            return jsonify(row_to_dict(work_or_404(existing, current_user()))), 200
+
+        try:
+            book = openlibrary.get_book(external_id)
+        except openlibrary.OpenLibraryError:
+            abort(502, description="Não foi possível consultar o Open Library agora. Tente de novo.")
+        if book is None:
+            abort(404, description="Livro não encontrado no Open Library.")
+
+        work = Work(**validate_work_payload(book))
+        work.source, work.external_id = source, external_id
+        apply_kind_rules(work)
+        db.session.add(work)
+        db.session.commit()
+        return jsonify(row_to_dict(work_or_404(work.id, current_user()))), 201
 
 
 def register_auth_routes(app):
@@ -375,16 +480,16 @@ def register_auth_routes(app):
         username = data.get("username") if isinstance(data, dict) else None
         password = data.get("password") if isinstance(data, dict) else None
         if not isinstance(username, str) or not isinstance(password, str):
-            abort(400, description="Informe 'username' e 'password'.")
+            bad_request("Informe 'username' e 'password'.")
         return username.strip(), password
 
     @app.post("/auth/register")
     def register():
         username, password = read_credentials()
         if not USERNAME_RE.match(username):
-            abort(400, description="Usuário deve ter 3 a 30 caracteres: letras, números, _ . ou -")
+            bad_request("Usuário deve ter 3 a 30 caracteres: letras, números, _ . ou -")
         if not (6 <= len(password) <= 128):
-            abort(400, description="A senha deve ter entre 6 e 128 caracteres.")
+            bad_request("A senha deve ter entre 6 e 128 caracteres.")
         taken = db.session.execute(
             db.select(User.id).where(db.func.lower(User.username) == username.lower())
         ).first()
@@ -419,61 +524,64 @@ def register_auth_routes(app):
 
 
 def register_me_routes(app):
-    @app.put("/me/movies/<int:movie_id>")
+    @app.put("/me/works/<int:work_id>")
     @login_required
-    def set_entry(movie_id):
+    def set_entry(work_id):
         user = current_user()
-        if db.session.get(Movie, movie_id) is None:
-            abort(404, description="Filme não encontrado.")
+        get_work_or_404(work_id)
         clean = validate_entry_payload(get_json_body())
         entry = db.session.execute(
-            db.select(UserMovie).where(
-                UserMovie.user_id == user.id, UserMovie.movie_id == movie_id
-            )
+            db.select(UserWork).where(UserWork.user_id == user.id, UserWork.work_id == work_id)
         ).scalar_one_or_none()
         if entry is None:
-            # Dar nota sem escolher status significa que a pessoa já assistiu.
-            default_status = "watched" if clean.get("rating") is not None else "plan_to_watch"
-            entry = UserMovie(user_id=user.id, movie_id=movie_id, status=default_status)
+            # Dar nota sem escolher status significa que a pessoa já viu/leu.
+            default_status = "done" if clean.get("rating") is not None else "want"
+            entry = UserWork(user_id=user.id, work_id=work_id, status=default_status)
             db.session.add(entry)
         for key, value in clean.items():
             setattr(entry, key, value)
         db.session.commit()
-        return jsonify(row_to_dict(movie_or_404(movie_id, user))), 200
+        return jsonify(row_to_dict(work_or_404(work_id, user))), 200
 
-    @app.delete("/me/movies/<int:movie_id>")
+    @app.delete("/me/works/<int:work_id>")
     @login_required
-    def remove_entry(movie_id):
+    def remove_entry(work_id):
         user = current_user()
-        if db.session.get(Movie, movie_id) is None:
-            abort(404, description="Filme não encontrado.")
+        get_work_or_404(work_id)
         db.session.execute(
-            db.delete(UserMovie).where(
-                UserMovie.user_id == user.id, UserMovie.movie_id == movie_id
-            )
+            db.delete(UserWork).where(UserWork.user_id == user.id, UserWork.work_id == work_id)
         )
         db.session.commit()
-        return jsonify(row_to_dict(movie_or_404(movie_id, user))), 200
+        return jsonify(row_to_dict(work_or_404(work_id, user))), 200
 
     @app.get("/me/stats")
     @login_required
     def my_stats():
         user = current_user()
-        by_status = dict(
-            db.session.execute(
-                db.select(UserMovie.status, db.func.count())
-                .where(UserMovie.user_id == user.id)
-                .group_by(UserMovie.status)
-            ).all()
-        )
+        kind = kind_arg()
+        only_kind = [Work.kind == kind] if kind else []
+        rows = db.session.execute(
+            db.select(Work.kind, UserWork.status, db.func.count())
+            .join(Work, Work.id == UserWork.work_id)
+            .where(UserWork.user_id == user.id)
+            .group_by(Work.kind, UserWork.status)
+        ).all()
+        by_kind = {k: {s: 0 for s in ALLOWED_STATUS} for k in KINDS}
+        for k, s, n in rows:
+            if k in by_kind and s in by_kind[k]:
+                by_kind[k][s] = n
+        selected = [by_kind[kind]] if kind else list(by_kind.values())
+        by_status = {s: sum(d[s] for d in selected) for s in ALLOWED_STATUS}
+
         avg, count = db.session.execute(
-            db.select(db.func.avg(UserMovie.rating), db.func.count(UserMovie.rating)).where(
-                UserMovie.user_id == user.id
-            )
+            db.select(db.func.avg(UserWork.rating), db.func.count(UserWork.rating))
+            .join(Work, Work.id == UserWork.work_id)
+            .where(UserWork.user_id == user.id, *only_kind)
         ).one()
         return jsonify(
             {
-                "by_status": {s: by_status.get(s, 0) for s in ALLOWED_STATUS},
+                "by_status": by_status,
+                "by_kind": by_kind,
                 "rated": count,
                 "average_rating": round(avg, 2) if avg is not None else None,
             }

@@ -1,19 +1,37 @@
 "use strict";
 
-const STATUS_LABEL = { plan_to_watch: "Quero ver", watching: "Assistindo", watched: "Assistido" };
-const STATUS_ICON = { plan_to_watch: "🔖", watching: "▶", watched: "✓" };
-const CATALOG_PER_PAGE = 24;
+// ------------------------------------------------------------------ textos por tipo
+
+const KIND = {
+  movie: {
+    icon: "🎬", one: "Filme", many: "Filmes", creator: "Direção",
+    status: { want: "Quero ver", in_progress: "Assistindo", done: "Assistido" },
+    doneStat: "filmes vistos",
+  },
+  book: {
+    icon: "📖", one: "Livro", many: "Livros", creator: "Autoria",
+    status: { want: "Quero ler", in_progress: "Lendo", done: "Lido" },
+    doneStat: "livros lidos",
+  },
+};
+const GENERIC_STATUS = { want: "Na lista", in_progress: "Em andamento", done: "Concluídos" };
+const STATUS_ICON = { want: "🔖", in_progress: "▶", done: "✓" };
+const PER_PAGE = 24;
+
+const statusLabel = (kind, status) => (kind ? KIND[kind].status[status] : GENERIC_STATUS[status]);
 
 const state = {
   user: null,
   route: "home",
-  catalog: { page: 1, q: "", genre: "", year: "", inTheaters: false, sort: "id:asc" },
+  kind: localStorage.getItem("gefilmes.kind") || "",
+  catalog: { page: 1, q: "", genre: "", year: "", inTheaters: false, sort: "id:desc" },
   listTab: "",
   listPage: 1,
-  current: null, // filme aberto no diálogo de detalhes
+  current: null, // obra aberta no diálogo de detalhes
   editingId: null,
   authMode: "login",
 };
+if (!["", "movie", "book"].includes(state.kind)) state.kind = "";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -36,7 +54,7 @@ function h(tag, props, ...children) {
 
 // ------------------------------------------------------------------ API
 
-async function api(path, { method = "GET", body, quiet401 = false } = {}) {
+async function api(path, { method = "GET", body } = {}) {
   const res = await fetch(path, {
     method,
     headers: body !== undefined ? { "Content-Type": "application/json" } : {},
@@ -45,7 +63,7 @@ async function api(path, { method = "GET", body, quiet401 = false } = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    if (res.status === 401 && !quiet401 && !path.startsWith("/auth/")) {
+    if (res.status === 401 && !path.startsWith("/auth/")) {
       state.user = null;
       renderAccount();
       openAuth("login", data.message);
@@ -73,7 +91,7 @@ function toast(message, isError = false) {
   toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
 }
 
-// ------------------------------------------------------------------ pôster
+// ------------------------------------------------------------------ capa / pôster
 
 function hueFor(text) {
   let hash = 0;
@@ -81,44 +99,47 @@ function hueFor(text) {
   return hash % 360;
 }
 
-function posterBackground(movie) {
-  const hue = hueFor(movie.title);
+function coverBackground(work) {
+  const hue = hueFor(work.title);
   return `background: linear-gradient(160deg, hsl(${hue} 65% 42%), hsl(${(hue + 50) % 360} 70% 18%) 70%, #0a1020);`;
 }
 
-function poster(movie, { showTitle = true, badges = true } = {}) {
-  const el = h("span", { class: "poster", style: posterBackground(movie) });
-  if (showTitle) el.append(h("span", { class: "poster-title" }, movie.title));
-  if (movie.poster_url) {
-    const img = h("img", { src: movie.poster_url, alt: `Pôster de ${movie.title}`, loading: "lazy", referrerpolicy: "no-referrer" });
-    img.addEventListener("load", () => el.querySelector(".poster-title")?.remove());
+function cover(work, { badges = true } = {}) {
+  const el = h("span", { class: "poster", style: coverBackground(work) }, h("span", { class: "poster-title" }, work.title));
+  if (work.cover_url) {
+    const img = h("img", { src: work.cover_url, alt: `Capa de ${work.title}`, loading: "lazy", referrerpolicy: "no-referrer" });
+    img.addEventListener("load", () => {
+      // O Open Library devolve uma imagem de 1px quando não há capa
+      if (img.naturalWidth < 10) img.remove();
+      else el.querySelector(".poster-title")?.remove();
+    });
     img.addEventListener("error", () => img.remove());
     el.prepend(img);
   }
   if (badges) {
-    if (movie.in_theaters) el.append(h("span", { class: "badge" }, "Em cartaz"));
-    if (movie.avg_rating != null) el.append(h("span", { class: "score" }, `★ ${movie.avg_rating.toFixed(1)}`));
-    if (movie.my_status) {
-      el.append(h("span", { class: "mine", title: STATUS_LABEL[movie.my_status] }, STATUS_ICON[movie.my_status]));
+    if (work.in_theaters) el.append(h("span", { class: "badge" }, "Em cartaz"));
+    else if (!state.kind) el.append(h("span", { class: "badge", style: "background:rgba(10,16,32,.85)" }, KIND[work.kind].icon));
+    if (work.avg_rating != null) el.append(h("span", { class: "score" }, `★ ${work.avg_rating.toFixed(1)}`));
+    if (work.my_status) {
+      el.append(h("span", { class: "mine", title: statusLabel(work.kind, work.my_status) }, STATUS_ICON[work.my_status]));
     }
   }
   return el;
 }
 
-function card(movie) {
+function card(work) {
+  const meta = [work.year, work.genre || KIND[work.kind].one].filter(Boolean).join(" · ");
   return h(
     "button",
-    { class: "card", type: "button", onclick: () => openMovie(movie.id), "aria-label": `${movie.title} (${movie.year})` },
-    poster(movie),
-    h("span", { class: "card-title" }, movie.title),
-    h("span", { class: "card-meta" }, `${movie.year} · ${movie.genre}`)
+    { class: "card", type: "button", onclick: () => openWork(work.id), "aria-label": `${KIND[work.kind].one}: ${work.title}` },
+    cover(work),
+    h("span", { class: "card-title" }, work.title),
+    h("span", { class: "card-meta" }, meta)
   );
 }
 
-function fillCards(container, movies, emptyMessage) {
-  container.replaceChildren(
-    ...(movies.length ? movies.map(card) : [h("div", { class: "empty" }, emptyMessage)])
-  );
+function fillCards(container, works, empty) {
+  container.replaceChildren(...(works.length ? works.map(card) : [h("div", { class: "empty" }, empty)]));
 }
 
 // ------------------------------------------------------------------ conta
@@ -134,12 +155,9 @@ function renderAccount() {
     "details",
     { class: "user-menu" },
     h("summary", {}, h("span", { class: "avatar" }, name[0].toUpperCase()), h("span", {}, name)),
-    h(
-      "div",
-      { class: "menu" },
+    h("div", { class: "menu" },
       h("a", { href: "#/minha-lista" }, "Minha lista"),
-      h("button", { type: "button", onclick: logout }, "Sair")
-    )
+      h("button", { type: "button", onclick: logout }, "Sair"))
   );
   menu.addEventListener("click", (ev) => { if (ev.target.closest(".menu")) menu.open = false; });
   box.replaceChildren(menu);
@@ -157,9 +175,7 @@ function openAuth(mode = "login", message) {
 
 function setAuthMode(mode) {
   state.authMode = mode;
-  for (const tab of document.querySelectorAll("#auth-dialog .tab")) {
-    tab.classList.toggle("active", tab.dataset.mode === mode);
-  }
+  for (const tab of document.querySelectorAll("#auth-dialog .tab")) tab.classList.toggle("active", tab.dataset.mode === mode);
   $("#auth-submit").textContent = mode === "login" ? "Entrar" : "Criar conta";
   $("#auth-password").autocomplete = mode === "login" ? "current-password" : "new-password";
 }
@@ -194,7 +210,7 @@ async function logout() {
   await refresh();
 }
 
-// ------------------------------------------------------------------ rotas
+// ------------------------------------------------------------------ rotas e tipo
 
 function currentRoute() {
   const hash = location.hash.replace(/^#\/?/, "");
@@ -203,10 +219,23 @@ function currentRoute() {
   return "home";
 }
 
+function setKind(kind) {
+  state.kind = kind;
+  localStorage.setItem("gefilmes.kind", kind);
+  state.catalog.page = 1;
+  state.catalog.genre = "";
+  if (kind === "book") state.catalog.inTheaters = false;
+  state.listPage = 1;
+  refresh();
+}
+
 async function refresh() {
   state.route = currentRoute();
-  for (const link of document.querySelectorAll(".nav a")) {
-    link.classList.toggle("active", link.dataset.route === state.route);
+  for (const link of document.querySelectorAll(".nav a")) link.classList.toggle("active", link.dataset.route === state.route);
+  for (const btn of document.querySelectorAll(".kind-switch button")) {
+    const on = btn.dataset.kind === state.kind;
+    btn.classList.toggle("on", on);
+    btn.setAttribute("aria-checked", on ? "true" : "false");
   }
   $("#view-home").hidden = state.route !== "home";
   $("#view-catalog").hidden = state.route !== "catalog";
@@ -222,56 +251,100 @@ async function refresh() {
 
 // ------------------------------------------------------------------ início
 
-async function renderHome() {
-  const page = { page: 1, per_page: 20 };
-  const [theaters, recent, top] = await Promise.all([
-    api(`/movies?${qs({ ...page, in_theaters: 1, sort: "year", order: "desc" })}`),
-    api(`/movies?${qs({ ...page, sort: "year", order: "desc" })}`),
-    api(`/movies?${qs({ ...page, sort: "rating", order: "desc" })}`),
-  ]);
-  const rated = top.items.filter((m) => m.avg_rating != null);
-
-  renderHero(theaters.items[0] || recent.items[0]);
-  fillCards($("#row-theaters"), theaters.items, "Nenhum filme em cartaz no momento.");
-  fillCards($("#row-recent"), recent.items, "O catálogo ainda está vazio.");
-  fillCards($("#row-top"), rated, "Ainda não há notas. Assista, avalie e apareça aqui!");
+/** Prateleiras do início para cada tipo selecionado. */
+function shelvesFor(kind) {
+  const movieShelves = [
+    { title: "Em cartaz", params: { kind: "movie", in_theaters: 1, sort: "year", order: "desc" }, empty: "Nenhum filme em cartaz no momento.", go: { inTheaters: true, sort: "year:desc" }, goKind: "movie" },
+    { title: kind ? "Lançamentos recentes" : "Lançamentos em filmes", params: { kind: "movie", sort: "year", order: "desc" }, empty: "Nenhum filme no catálogo ainda.", go: { sort: "year:desc" }, goKind: "movie" },
+  ];
+  const bookShelves = [
+    { title: kind ? "Adicionados recentemente" : "Livros adicionados recentemente", params: { kind: "book", sort: "id", order: "desc" }, empty: "bookEmpty", go: { sort: "id:desc" }, goKind: "book" },
+  ];
+  const top = { title: "Mais bem avaliados", params: { kind, sort: "rating", order: "desc" }, empty: "Ainda não há notas. Avalie e apareça aqui!", go: { sort: "rating:desc" }, goKind: kind, ratedOnly: true };
+  if (kind === "movie") return [...movieShelves, top];
+  if (kind === "book") return [...bookShelves, top, { title: "Clássicos", params: { kind: "book", sort: "year", order: "asc" }, empty: "bookEmpty", go: { sort: "year:asc" }, goKind: "book" }];
+  return [...movieShelves, ...bookShelves, top];
 }
 
-function renderHero(movie) {
+function bookEmptyState() {
+  return h("div", { class: "empty" },
+    "Nenhum livro no catálogo ainda. ",
+    h("button", { class: "btn small primary", type: "button", onclick: () => openAdd("search") }, "📖 Buscar livros"));
+}
+
+async function renderHome() {
+  const shelves = shelvesFor(state.kind);
+  const results = await Promise.all(
+    shelves.map((s) => api(`/works?${qs({ ...s.params, page: 1, per_page: 20 })}`))
+  );
+
+  const container = $("#shelves");
+  container.replaceChildren(
+    ...shelves.map((shelf, i) => {
+      let items = results[i].items;
+      if (shelf.ratedOnly) items = items.filter((w) => w.avg_rating != null);
+      const row = h("div", { class: "row" });
+      if (!items.length && shelf.empty === "bookEmpty") row.replaceChildren(bookEmptyState());
+      else fillCards(row, items, shelf.empty);
+      const seeAll = h("a", {
+        href: "#/catalogo",
+        onclick: () => {
+          Object.assign(state.catalog, { page: 1, q: "", genre: "", year: "", inTheaters: false, sort: "id:desc" }, shelf.go);
+          if (shelf.goKind !== state.kind) { state.kind = shelf.goKind; localStorage.setItem("gefilmes.kind", state.kind); }
+        },
+      }, "Ver todos");
+      return h("section", { class: "shelf" }, h("div", { class: "shelf-head" }, h("h2", {}, shelf.title), seeAll), row);
+    })
+  );
+
+  // Destaque: um filme em cartaz; na aba Livros, o livro mais recente do catálogo
+  const featured =
+    state.kind === "book"
+      ? results[0].items[0]
+      : results[0].items[0] || results.flatMap((r) => r.items)[0];
+  renderHero(featured);
+}
+
+function renderHero(work) {
   const hero = $("#hero");
-  if (!movie) {
+  if (!work) {
     hero.replaceChildren(
       h("div", { class: "hero-content" },
         h("span", { class: "kicker" }, "Bem-vindo"),
-        h("h1", {}, "Seu catálogo de filmes"),
-        h("p", {}, "Adicione filmes ao catálogo para começar."))
+        h("h1", {}, state.kind === "book" ? "Sua estante de livros" : "Seu catálogo de filmes e livros"),
+        h("p", {}, state.kind === "book"
+          ? "Busque livros no Open Library e monte sua estante: o que quer ler, o que está lendo e o que já leu."
+          : "Busque livros no Open Library ou cadastre filmes para começar."),
+        h("div", { class: "actions" },
+          h("button", { class: "btn primary", type: "button", onclick: () => openAdd("search") }, "📖 Buscar livros")))
     );
     return;
   }
-  const bg = h("div", { class: "hero-bg", style: posterBackground(movie) });
-  if (movie.poster_url) bg.style.backgroundImage = `url("${encodeURI(movie.poster_url)}")`;
+  const k = KIND[work.kind];
+  const bg = h("div", { class: "hero-bg", style: coverBackground(work) });
+  if (work.cover_url) bg.style.backgroundImage = `url("${encodeURI(work.cover_url)}")`;
+  const kicker = work.in_theaters ? "Em cartaz nos cinemas" : work.kind === "book" ? "Livro em destaque" : "Lançamento";
   hero.replaceChildren(
     bg,
     h("div", { class: "hero-content" },
-      h("span", { class: "kicker" }, movie.in_theaters ? "Em cartaz nos cinemas" : "Lançamento"),
-      h("h1", {}, movie.title),
+      h("span", { class: "kicker" }, kicker),
+      h("h1", {}, work.title),
       h("div", { class: "meta" },
-        [movie.year, movie.genre, `Direção: ${movie.director}`].join(" · "),
-        movie.avg_rating != null ? `  ·  ★ ${movie.avg_rating.toFixed(1)}` : ""),
-      movie.synopsis ? h("p", {}, movie.synopsis) : null,
+        [work.year, work.genre, `${k.creator}: ${work.creator}`].filter(Boolean).join(" · "),
+        work.avg_rating != null ? `  ·  ★ ${work.avg_rating.toFixed(1)}` : ""),
+      work.synopsis ? h("p", { class: "clamp" }, work.synopsis) : null,
       h("div", { class: "actions" },
-        h("button", { class: "btn primary", type: "button", onclick: () => openMovie(movie.id) }, "Ver detalhes"),
-        movie.my_status
-          ? h("button", { class: "btn ghost", type: "button", onclick: () => openMovie(movie.id) }, `${STATUS_ICON[movie.my_status]} ${STATUS_LABEL[movie.my_status]}`)
-          : h("button", { class: "btn ghost", type: "button", onclick: () => setEntry(movie.id, { status: "plan_to_watch" }) }, "+ Quero ver"))
-    )
+        h("button", { class: "btn primary", type: "button", onclick: () => openWork(work.id) }, "Ver detalhes"),
+        work.my_status
+          ? h("button", { class: "btn ghost", type: "button", onclick: () => openWork(work.id) }, `${STATUS_ICON[work.my_status]} ${k.status[work.my_status]}`)
+          : h("button", { class: "btn ghost", type: "button", onclick: () => setEntry(work.id, { status: "want" }) }, `+ ${k.status.want}`)))
   );
 }
 
 // ------------------------------------------------------------------ catálogo
 
 async function loadGenres() {
-  const stats = await api("/movies/stats");
+  const stats = await api(`/works/stats?${qs({ kind: state.kind })}`);
   const genres = Object.keys(stats.by_genre).sort((a, b) => a.localeCompare(b, "pt-BR"));
   const select = $("#f-genre");
   const selected = state.catalog.genre;
@@ -282,20 +355,29 @@ async function loadGenres() {
 
 async function renderCatalog() {
   const c = state.catalog;
+  $("#catalog-title").textContent = state.kind ? KIND[state.kind].many : "Catálogo";
   $("#f-year").value = c.year;
   $("#f-sort").value = c.sort;
   $("#f-theaters").checked = c.inTheaters;
+  $("#f-theaters-wrap").hidden = state.kind === "book";
   const chip = $("#f-query");
   chip.hidden = !c.q;
-  chip.replaceChildren(`Busca: “${c.q}”`, h("button", { type: "button", "aria-label": "Limpar busca", onclick: () => { c.q = ""; $("#search").value = ""; c.page = 1; renderCatalog(); } }, "✕"));
+  chip.replaceChildren(`Busca: “${c.q}”`, h("button", {
+    type: "button", "aria-label": "Limpar busca",
+    onclick: () => { c.q = ""; $("#search").value = ""; c.page = 1; renderCatalog(); },
+  }, "✕"));
 
   await loadGenres();
   const [sort, order] = c.sort.split(":");
-  const data = await api(`/movies?${qs({
-    q: c.q, genre: c.genre, year: c.year, in_theaters: c.inTheaters ? 1 : "",
-    sort, order, page: c.page, per_page: CATALOG_PER_PAGE,
+  const data = await api(`/works?${qs({
+    kind: state.kind, q: c.q, genre: c.genre, year: c.year,
+    in_theaters: c.inTheaters && state.kind !== "book" ? 1 : "",
+    sort, order, page: c.page, per_page: PER_PAGE,
   })}`);
-  fillCards($("#catalog-grid"), data.items, "Nenhum filme encontrado com esses filtros.");
+
+  const grid = $("#catalog-grid");
+  if (!data.items.length && state.kind === "book" && !c.q && !c.genre && !c.year) grid.replaceChildren(bookEmptyState());
+  else fillCards(grid, data.items, "Nada encontrado com esses filtros.");
   renderPager($("#catalog-pager"), data, (page) => { c.page = page; renderCatalog(); });
 }
 
@@ -315,18 +397,6 @@ function bindCatalogFilters() {
   $("#f-year").addEventListener("input", (e) => { c.year = e.target.value; c.page = 1; renderCatalog(); });
   $("#f-sort").addEventListener("change", (e) => { c.sort = e.target.value; c.page = 1; renderCatalog(); });
   $("#f-theaters").addEventListener("change", (e) => { c.inTheaters = e.target.checked; c.page = 1; renderCatalog(); });
-
-  // Atalhos "Ver todos" das prateleiras do início
-  for (const link of document.querySelectorAll("[data-shortcut]")) {
-    link.addEventListener("click", () => {
-      Object.assign(c, { page: 1, q: "", genre: "", year: "", inTheaters: false, sort: "id:asc" });
-      if (link.dataset.shortcut === "theaters") c.inTheaters = true;
-      if (link.dataset.shortcut === "recent") c.sort = "year:desc";
-      if (link.dataset.shortcut === "top") c.sort = "rating:desc";
-      if (state.route === "catalog") renderCatalog();
-    });
-  }
-
   $("#search-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
     c.q = $("#search").value.trim();
@@ -334,6 +404,9 @@ function bindCatalogFilters() {
     if (state.route !== "catalog") location.hash = "#/catalogo";
     else renderCatalog();
   });
+  for (const btn of document.querySelectorAll(".kind-switch button")) {
+    btn.addEventListener("click", () => setKind(btn.dataset.kind));
+  }
 }
 
 // ------------------------------------------------------------------ minha lista
@@ -343,8 +416,8 @@ async function renderList() {
   if (!state.user) {
     box.replaceChildren(
       h("div", { class: "login-wall" },
-        h("h2", {}, "Sua lista de filmes"),
-        h("p", {}, "Entre na sua conta para guardar o que quer ver, marcar o que já assistiu e dar suas notas."),
+        h("h2", {}, "Sua lista de filmes e livros"),
+        h("p", {}, "Entre na sua conta para guardar o que quer ver ou ler, marcar o que já terminou e dar suas notas."),
         h("button", { class: "btn primary", type: "button", onclick: () => openAuth("login") }, "Entrar"),
         " ",
         h("button", { class: "btn ghost", type: "button", onclick: () => openAuth("register") }, "Criar conta"))
@@ -354,8 +427,8 @@ async function renderList() {
 
   const filter = state.listTab ? { status: state.listTab } : { mine: 1 };
   const [stats, data] = await Promise.all([
-    api("/me/stats"),
-    api(`/movies?${qs({ ...filter, sort: "title", order: "asc", page: state.listPage, per_page: CATALOG_PER_PAGE })}`),
+    api(`/me/stats?${qs({ kind: state.kind })}`),
+    api(`/works?${qs({ ...filter, kind: state.kind, sort: "title", order: "asc", page: state.listPage, per_page: PER_PAGE })}`),
   ]);
   const total = Object.values(stats.by_status).reduce((a, b) => a + b, 0);
 
@@ -366,25 +439,26 @@ async function renderList() {
       onclick: () => { state.listTab = value; state.listPage = 1; renderList(); },
     }, `${label} (${count})`);
 
+  const doneStats = state.kind
+    ? [stat(stats.by_status.done, KIND[state.kind].doneStat)]
+    : [stat(stats.by_kind.movie.done, KIND.movie.doneStat), stat(stats.by_kind.book.done, KIND.book.doneStat)];
+
   const grid = h("div", { class: "grid" });
   const pager = h("div", { class: "pager" });
-  const emptyText = state.listTab
-    ? `Nenhum filme em “${STATUS_LABEL[state.listTab]}”.`
-    : "Sua lista está vazia. Abra um filme e marque “Quero ver”.";
-  fillCards(grid, data.items, emptyText);
+  fillCards(grid, data.items, state.listTab
+    ? `Nada em “${statusLabel(state.kind, state.listTab)}”.`
+    : "Sua lista está vazia. Abra um filme ou livro e adicione à lista.");
   renderPager(pager, data, (page) => { state.listPage = page; renderList(); });
 
   box.replaceChildren(
     h("div", { class: "stats-row" },
-      stat(stats.by_status.watched, "assistidos"),
-      stat(stats.by_status.plan_to_watch, "para ver"),
+      ...doneStats,
+      stat(stats.by_status.want, "na lista"),
       stat(stats.rated, "avaliados"),
       stat(stats.average_rating != null ? `★ ${stats.average_rating.toFixed(1)}` : "—", "sua nota média")),
     h("div", { class: "list-tabs" },
       tab("", "Todos", total),
-      tab("plan_to_watch", "Quero ver", stats.by_status.plan_to_watch),
-      tab("watching", "Assistindo", stats.by_status.watching),
-      tab("watched", "Assistidos", stats.by_status.watched)),
+      ...["want", "in_progress", "done"].map((s) => tab(s, statusLabel(state.kind, s), stats.by_status[s]))),
     grid,
     pager
   );
@@ -392,11 +466,11 @@ async function renderList() {
 
 // ------------------------------------------------------------------ detalhes
 
-async function openMovie(id) {
+async function openWork(id) {
   try {
-    state.current = await api(`/movies/${id}`);
+    state.current = await api(`/works/${id}`);
     renderDetail();
-    const dialog = $("#movie-dialog");
+    const dialog = $("#work-dialog");
     if (!dialog.open) dialog.showModal();
   } catch (err) {
     toast(err.message, true);
@@ -429,12 +503,12 @@ function starWidget(rating, onPick) {
 }
 
 function renderDetail() {
-  const m = state.current;
-  const box = $("#movie-detail");
+  const w = state.current;
+  const k = KIND[w.kind];
 
   const community = h("div", { class: "community" },
-    m.avg_rating != null
-      ? [h("strong", {}, `★ ${m.avg_rating.toFixed(1)}`), `média de ${m.ratings_count} ${m.ratings_count === 1 ? "nota" : "notas"}`]
+    w.avg_rating != null
+      ? [h("strong", {}, `★ ${w.avg_rating.toFixed(1)}`), `média de ${w.ratings_count} ${w.ratings_count === 1 ? "nota" : "notas"}`]
       : "Ainda sem notas da comunidade.");
 
   let personal;
@@ -443,43 +517,50 @@ function renderDetail() {
       h("span", {}, "Entre para dar sua nota e adicionar à sua lista."),
       h("button", { class: "btn primary small", type: "button", onclick: () => openAuth("login") }, "Entrar"));
   } else {
-    const statusButtons = Object.entries(STATUS_LABEL).map(([value, label]) =>
+    const statusButtons = ["want", "in_progress", "done"].map((value) =>
       h("button", {
-        class: `btn small toggle ${m.my_status === value ? "on" : ""}`, type: "button",
-        "aria-pressed": m.my_status === value ? "true" : "false",
-        onclick: () => setEntry(m.id, { status: value }),
-      }, `${STATUS_ICON[value]} ${label}`));
-    if (m.my_status) {
-      statusButtons.push(h("button", { class: "btn small ghost", type: "button", onclick: () => removeEntry(m.id) }, "Remover da lista"));
+        class: `btn small toggle ${w.my_status === value ? "on" : ""}`, type: "button",
+        "aria-pressed": w.my_status === value ? "true" : "false",
+        onclick: () => setEntry(w.id, { status: value }),
+      }, `${STATUS_ICON[value]} ${k.status[value]}`));
+    if (w.my_status) {
+      statusButtons.push(h("button", { class: "btn small ghost", type: "button", onclick: () => removeEntry(w.id) }, "Remover da lista"));
     }
     personal = h("div", { style: "display:grid;gap:1rem" },
       h("div", {}, h("div", { class: "section-label" }, "Minha lista"), h("div", { class: "status-buttons", style: "margin-top:.5rem" }, statusButtons)),
       h("div", {},
         h("div", { class: "section-label" }, "Minha nota"),
         h("div", { class: "rating-row", style: "margin-top:.4rem" },
-          ...starWidget(m.my_rating, (value) => setEntry(m.id, { rating: value })),
-          m.my_rating != null
-            ? h("button", { class: "btn small ghost", type: "button", onclick: () => setEntry(m.id, { rating: null }) }, "Limpar nota")
+          ...starWidget(w.my_rating, (value) => setEntry(w.id, { rating: value })),
+          w.my_rating != null
+            ? h("button", { class: "btn small ghost", type: "button", onclick: () => setEntry(w.id, { rating: null }) }, "Limpar nota")
             : null)));
   }
 
-  const manage = state.user
-    ? h("div", { class: "manage" },
-        h("button", { class: "btn small ghost", type: "button", onclick: () => openEditor(m) }, "Editar filme"),
-        h("button", { class: "btn small danger", type: "button", onclick: () => deleteMovie(m) }, "Excluir do catálogo"))
+  const meta = [w.year, w.genre, `${k.creator}: ${w.creator}`, w.pages ? `${w.pages} páginas` : null].filter(Boolean).join(" · ");
+  const source = w.source === "openlibrary"
+    ? h("div", { class: "source" }, "Dados: ", h("a", { href: `https://openlibrary.org${w.external_id}`, target: "_blank", rel: "noopener" }, "Open Library"))
     : null;
 
-  box.replaceChildren(
+  const manage = state.user
+    ? h("div", { class: "manage" },
+        h("button", { class: "btn small ghost", type: "button", onclick: () => openEditor(w) }, "Editar"),
+        h("button", { class: "btn small danger", type: "button", onclick: () => deleteWork(w) }, "Excluir do catálogo"))
+    : null;
+
+  $("#work-detail").replaceChildren(
     h("div", { class: "detail" },
-      poster(m, { badges: false }),
+      cover(w, { badges: false }),
       h("div", { class: "detail-body" },
         h("div", {},
-          m.in_theaters ? h("span", { class: "chip", style: "color:var(--accent-2);margin-bottom:.6rem" }, "🎟 Em cartaz") : null,
-          h("h2", {}, m.title),
-          h("div", { class: "meta" }, `${m.year} · ${m.genre} · Direção: ${m.director}`)),
+          h("span", { class: "kind-tag" }, `${k.icon} ${k.one}`),
+          w.in_theaters ? h("span", { class: "chip", style: "color:var(--accent-2);margin-left:.5rem" }, "🎟 Em cartaz") : null,
+          h("h2", { style: "margin-top:.4rem" }, w.title),
+          h("div", { class: "meta" }, meta)),
         community,
-        m.synopsis ? h("p", { class: "synopsis" }, m.synopsis) : null,
+        w.synopsis ? h("p", { class: "synopsis" }, w.synopsis) : null,
         personal,
+        source,
         manage))
   );
 }
@@ -487,10 +568,10 @@ function renderDetail() {
 async function setEntry(id, body) {
   if (!state.user) { openAuth("login"); return; }
   try {
-    const movie = await api(`/me/movies/${id}`, { method: "PUT", body });
-    if (state.current?.id === id) { state.current = movie; renderDetail(); }
-    if ("status" in body) toast(`“${movie.title}” em ${STATUS_LABEL[movie.my_status]}.`);
-    else if (body.rating != null) toast(`Você deu ${body.rating}/10 para “${movie.title}”.`);
+    const work = await api(`/me/works/${id}`, { method: "PUT", body });
+    if (state.current?.id === id) { state.current = work; renderDetail(); }
+    if ("status" in body) toast(`“${work.title}” em ${KIND[work.kind].status[work.my_status]}.`);
+    else if (body.rating != null) toast(`Você deu ${body.rating}/10 para “${work.title}”.`);
     else toast("Nota removida.");
     refresh();
   } catch (err) {
@@ -500,9 +581,9 @@ async function setEntry(id, body) {
 
 async function removeEntry(id) {
   try {
-    const movie = await api(`/me/movies/${id}`, { method: "DELETE" });
-    if (state.current?.id === id) { state.current = movie; renderDetail(); }
-    toast(`“${movie.title}” saiu da sua lista.`);
+    const work = await api(`/me/works/${id}`, { method: "DELETE" });
+    if (state.current?.id === id) { state.current = work; renderDetail(); }
+    toast(`“${work.title}” saiu da sua lista.`);
     refresh();
   } catch (err) {
     if (err.status !== 401) toast(err.message, true);
@@ -511,52 +592,134 @@ async function removeEntry(id) {
 
 // ------------------------------------------------------------------ adicionar / editar
 
-function openEditor(movie = null) {
-  if (!state.user) { openAuth("login"); return; }
-  state.editingId = movie?.id ?? null;
-  $("#edit-title").textContent = movie ? "Editar filme" : "Adicionar filme";
-  $("#e-title").value = movie?.title ?? "";
-  $("#e-director").value = movie?.director ?? "";
-  $("#e-year").value = movie?.year ?? new Date().getFullYear();
-  $("#e-genre").value = movie?.genre ?? "";
-  $("#e-poster").value = movie?.poster_url ?? "";
-  $("#e-synopsis").value = movie?.synopsis ?? "";
-  $("#e-theaters").checked = movie?.in_theaters ?? false;
+function showPane(pane) {
+  for (const tab of document.querySelectorAll("#add-tabs .tab")) tab.classList.toggle("active", tab.dataset.pane === pane);
+  $("#pane-search").hidden = pane !== "search";
+  $("#edit-form").hidden = pane !== "manual";
+  (pane === "search" ? $("#ol-query") : $("#e-title")).focus();
+}
+
+function setFormKind(kind) {
+  $("#e-kind").value = kind;
+  $("#edit-form").classList.toggle("kind-book", kind === "book");
+  $("#edit-form").classList.toggle("kind-movie", kind === "movie");
+  $("#e-creator-label").textContent = KIND[kind].creator;
+}
+
+function fillEditor(work) {
+  setFormKind(work?.kind ?? (state.kind || "movie"));
+  $("#e-title").value = work?.title ?? "";
+  $("#e-creator").value = work?.creator ?? "";
+  $("#e-year").value = work?.year ?? "";
+  $("#e-genre").value = work?.genre ?? "";
+  $("#e-cover").value = work?.cover_url ?? "";
+  $("#e-pages").value = work?.pages ?? "";
+  $("#e-synopsis").value = work?.synopsis ?? "";
+  $("#e-theaters").checked = work?.in_theaters ?? false;
   showFormError("#edit-error", "");
-  $("#movie-dialog").close();
+}
+
+/** Abre o diálogo de adicionar: aba de busca de livros ou cadastro manual. */
+function openAdd(pane) {
+  if (!state.user) { openAuth("login", "Entre na sua conta para adicionar ao catálogo."); return; }
+  state.editingId = null;
+  $("#edit-title").textContent = "Adicionar ao catálogo";
+  $("#add-tabs").hidden = false;
+  fillEditor(null);
+  $("#work-dialog").close();
   $("#edit-dialog").showModal();
-  $("#e-title").focus();
+  showPane(pane || (state.kind === "movie" ? "manual" : "search"));
+}
+
+function openEditor(work) {
+  if (!state.user) { openAuth("login"); return; }
+  state.editingId = work.id;
+  $("#edit-title").textContent = `Editar ${KIND[work.kind].one.toLowerCase()}`;
+  $("#add-tabs").hidden = true;
+  fillEditor(work);
+  $("#work-dialog").close();
+  $("#edit-dialog").showModal();
+  showPane("manual");
 }
 
 async function submitEditor(ev) {
   ev.preventDefault();
+  const num = (sel) => ($(sel).value === "" ? null : Number($(sel).value));
+  const kind = $("#e-kind").value;
   const body = {
+    kind,
     title: $("#e-title").value,
-    director: $("#e-director").value,
-    year: Number($("#e-year").value),
+    creator: $("#e-creator").value,
+    year: num("#e-year"),
     genre: $("#e-genre").value,
-    poster_url: $("#e-poster").value,
+    cover_url: $("#e-cover").value,
     synopsis: $("#e-synopsis").value,
-    in_theaters: $("#e-theaters").checked,
+    pages: kind === "book" ? num("#e-pages") : null,
+    in_theaters: kind === "movie" && $("#e-theaters").checked,
   };
   const id = state.editingId;
   try {
-    const movie = await api(id ? `/movies/${id}` : "/movies", { method: id ? "PUT" : "POST", body });
+    const work = await api(id ? `/works/${id}` : "/works", { method: id ? "PUT" : "POST", body });
     $("#edit-dialog").close();
-    toast(id ? "Filme atualizado." : `“${movie.title}” adicionado ao catálogo.`);
+    toast(id ? "Alterações salvas." : `“${work.title}” adicionado ao catálogo.`);
     await refresh();
-    openMovie(movie.id);
+    openWork(work.id);
   } catch (err) {
     showFormError("#edit-error", err.message);
   }
 }
 
-async function deleteMovie(movie) {
-  if (!confirm(`Excluir “${movie.title}” do catálogo? As notas e listas de todos os usuários para esse filme também serão apagadas.`)) return;
+async function searchOpenLibrary(ev) {
+  ev.preventDefault();
+  const q = $("#ol-query").value.trim();
+  const box = $("#ol-results");
+  box.replaceChildren(h("div", { class: "empty" }, "Buscando no Open Library… pode levar alguns segundos."));
   try {
-    await api(`/movies/${movie.id}`, { method: "DELETE" });
-    $("#movie-dialog").close();
-    toast("Filme excluído.");
+    const { results } = await api(`/external/books/search?${qs({ q })}`);
+    if (!results.length) {
+      box.replaceChildren(h("div", { class: "empty" }, "Nenhum livro encontrado. Tente outro título ou o nome do autor."));
+      return;
+    }
+    box.replaceChildren(...results.map(resultItem));
+  } catch (err) {
+    box.replaceChildren(h("div", { class: "empty" }, err.message));
+  }
+}
+
+function resultItem(book) {
+  const action = book.in_catalog_id
+    ? h("button", { class: "btn small ghost", type: "button", onclick: () => { $("#edit-dialog").close(); openWork(book.in_catalog_id); } }, "Abrir")
+    : h("button", { class: "btn small primary", type: "button", onclick: (ev) => importBook(book, ev.currentTarget) }, "+ Adicionar");
+  return h("div", { class: "ol-item" },
+    cover({ ...book, avg_rating: null }, { badges: false }),
+    h("div", { class: "info" },
+      h("strong", {}, book.title),
+      h("span", {}, [book.creator, book.year, book.genre].filter(Boolean).join(" · "))),
+    action);
+}
+
+async function importBook(book, button) {
+  button.disabled = true;
+  button.textContent = "Adicionando…";
+  try {
+    const work = await api("/works/import", { method: "POST", body: { source: "openlibrary", external_id: book.external_id } });
+    book.in_catalog_id = work.id;
+    button.replaceWith(resultItem(book).lastChild);
+    toast(`“${work.title}” adicionado ao catálogo.`);
+    refresh();
+  } catch (err) {
+    button.disabled = false;
+    button.textContent = "+ Adicionar";
+    if (err.status !== 401) toast(err.message, true);
+  }
+}
+
+async function deleteWork(work) {
+  if (!confirm(`Excluir “${work.title}” do catálogo? As notas e listas de todos os usuários para essa obra também serão apagadas.`)) return;
+  try {
+    await api(`/works/${work.id}`, { method: "DELETE" });
+    $("#work-dialog").close();
+    toast("Excluído do catálogo.");
     refresh();
   } catch (err) {
     toast(err.message, true);
@@ -578,9 +741,14 @@ function bindDialogs() {
   for (const tab of document.querySelectorAll("#auth-dialog .tab")) {
     tab.addEventListener("click", () => { setAuthMode(tab.dataset.mode); showFormError("#auth-error", ""); });
   }
+  for (const tab of document.querySelectorAll("#add-tabs .tab")) {
+    tab.addEventListener("click", () => showPane(tab.dataset.pane));
+  }
+  $("#e-kind").addEventListener("change", (e) => setFormKind(e.target.value));
   $("#auth-form").addEventListener("submit", submitAuth);
   $("#edit-form").addEventListener("submit", submitEditor);
-  $("#add-movie").addEventListener("click", () => openEditor());
+  $("#ol-form").addEventListener("submit", searchOpenLibrary);
+  $("#add-work").addEventListener("click", () => openAdd());
 }
 
 async function init() {

@@ -14,8 +14,13 @@
       <a href="#/catalogo" data-route="catalog">Catálogo</a>
       <a href="#/minha-lista" data-route="list">Minha lista</a>
     </nav>
+    <div class="kind-switch" role="radiogroup" aria-label="Tipo de obra">
+      <button type="button" data-kind="" role="radio">Tudo</button>
+      <button type="button" data-kind="movie" role="radio">🎬 Filmes</button>
+      <button type="button" data-kind="book" role="radio">📖 Livros</button>
+    </div>
     <form id="search-form" class="search" role="search">
-      <input id="search" type="search" placeholder="Buscar filme ou diretor…" aria-label="Buscar filmes">
+      <input id="search" type="search" placeholder="Buscar título, diretor ou autor…" aria-label="Buscar no catálogo">
     </form>
     <div id="account" class="account"></div>
   </header>
@@ -24,45 +29,26 @@
     <!-- Início -->
     <section id="view-home" class="view">
       <div id="hero" class="hero"></div>
-      <section class="shelf">
-        <div class="shelf-head">
-          <h2>Em cartaz</h2>
-          <a href="#/catalogo" data-shortcut="theaters">Ver todos</a>
-        </div>
-        <div id="row-theaters" class="row"></div>
-      </section>
-      <section class="shelf">
-        <div class="shelf-head">
-          <h2>Lançamentos recentes</h2>
-          <a href="#/catalogo" data-shortcut="recent">Ver todos</a>
-        </div>
-        <div id="row-recent" class="row"></div>
-      </section>
-      <section class="shelf">
-        <div class="shelf-head">
-          <h2>Mais bem avaliados</h2>
-          <a href="#/catalogo" data-shortcut="top">Ver todos</a>
-        </div>
-        <div id="row-top" class="row"></div>
-      </section>
+      <div id="shelves"></div>
     </section>
 
     <!-- Catálogo -->
     <section id="view-catalog" class="view" hidden>
       <div class="page-head">
-        <h1>Catálogo</h1>
-        <button id="add-movie" class="btn primary">+ Adicionar filme</button>
+        <h1 id="catalog-title">Catálogo</h1>
+        <button id="add-work" class="btn primary" type="button">+ Adicionar</button>
       </div>
       <div class="filters">
         <select id="f-genre" aria-label="Gênero"><option value="">Todos os gêneros</option></select>
         <input id="f-year" type="number" placeholder="Ano" aria-label="Ano">
         <select id="f-sort" aria-label="Ordenar">
-          <option value="id:asc">Adicionados primeiro</option>
+          <option value="id:desc">Adicionados recentemente</option>
           <option value="year:desc">Mais recentes</option>
+          <option value="year:asc">Mais antigos</option>
           <option value="rating:desc">Melhor avaliados</option>
           <option value="title:asc">Título (A–Z)</option>
         </select>
-        <label class="check"><input id="f-theaters" type="checkbox"> Só em cartaz</label>
+        <label class="check" id="f-theaters-wrap"><input id="f-theaters" type="checkbox"> Só em cartaz</label>
         <span id="f-query" class="chip" hidden></span>
       </div>
       <div id="catalog-grid" class="grid"></div>
@@ -76,10 +62,14 @@
     </section>
   </main>
 
-  <!-- Detalhes do filme -->
-  <dialog id="movie-dialog" class="dialog movie-dialog">
+  <footer class="footer">
+    GeFilmes · Dados de livros: <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>
+  </footer>
+
+  <!-- Detalhes da obra -->
+  <dialog id="work-dialog" class="dialog work-dialog">
     <button class="close" data-close aria-label="Fechar">✕</button>
-    <div id="movie-detail"></div>
+    <div id="work-detail"></div>
   </dialog>
 
   <!-- Entrar / criar conta -->
@@ -98,18 +88,39 @@
     </form>
   </dialog>
 
-  <!-- Adicionar / editar filme -->
-  <dialog id="edit-dialog" class="dialog">
+  <!-- Adicionar / editar obra -->
+  <dialog id="edit-dialog" class="dialog edit-dialog">
     <button class="close" data-close aria-label="Fechar">✕</button>
-    <h2 id="edit-title">Adicionar filme</h2>
-    <form id="edit-form" class="form two-cols">
-      <label class="full">Título <input id="e-title" required maxlength="150"></label>
-      <label>Diretor <input id="e-director" required maxlength="100"></label>
-      <label>Ano <input id="e-year" type="number" required></label>
-      <label>Gênero <input id="e-genre" required maxlength="50" list="genre-options"></label>
-      <label>URL do pôster <input id="e-poster" type="url" maxlength="500" placeholder="https://…"></label>
-      <label class="full">Sinopse <textarea id="e-synopsis" rows="4" maxlength="1000"></textarea></label>
-      <label class="check full"><input id="e-theaters" type="checkbox"> Em cartaz nos cinemas</label>
+    <h2 id="edit-title">Adicionar ao catálogo</h2>
+    <div class="tabs" id="add-tabs" role="tablist">
+      <button type="button" class="tab active" data-pane="search">📖 Buscar livro</button>
+      <button type="button" class="tab" data-pane="manual">✍ Cadastrar manualmente</button>
+    </div>
+
+    <div id="pane-search">
+      <form id="ol-form" class="ol-search">
+        <input id="ol-query" type="search" placeholder="Título, autor ou ISBN…" aria-label="Buscar livro no Open Library" required minlength="2">
+        <button class="btn primary" type="submit">Buscar</button>
+      </form>
+      <p class="hint left">Os dados e capas vêm do <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>. Filmes ainda são cadastrados manualmente.</p>
+      <div id="ol-results" class="ol-results"></div>
+    </div>
+
+    <form id="edit-form" class="form two-cols" hidden>
+      <label>Tipo
+        <select id="e-kind">
+          <option value="movie">🎬 Filme</option>
+          <option value="book">📖 Livro</option>
+        </select>
+      </label>
+      <label>Ano <input id="e-year" type="number"></label>
+      <label class="full">Título <input id="e-title" required maxlength="200"></label>
+      <label><span id="e-creator-label">Direção</span> <input id="e-creator" required maxlength="150"></label>
+      <label>Gênero <input id="e-genre" maxlength="50" list="genre-options"></label>
+      <label class="full">URL da capa / pôster <input id="e-cover" type="url" maxlength="500" placeholder="https://…"></label>
+      <label class="book-only">Páginas <input id="e-pages" type="number" min="1" max="20000"></label>
+      <label class="check movie-only"><input id="e-theaters" type="checkbox"> Em cartaz nos cinemas</label>
+      <label class="full">Sinopse <textarea id="e-synopsis" rows="4" maxlength="2000"></textarea></label>
       <p id="edit-error" class="form-error full" hidden></p>
       <div class="actions full">
         <button type="button" class="btn ghost" data-close>Cancelar</button>
