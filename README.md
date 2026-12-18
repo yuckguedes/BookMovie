@@ -1,21 +1,26 @@
 # BookMovie
 
-Catálogo de **filmes e livros** com contas de usuário. Cada pessoa monta sua lista (*Quero ver / Assistindo / Assistido* para filmes, *Quero ler / Lendo / Lido* para livros) e dá notas de 1 a 10. A tela inicial mostra filmes em cartaz, lançamentos, livros e os mais bem avaliados. Um seletor no topo alterna entre *Tudo*, *Filmes* e *Livros*.
+Catálogo de **filmes e livros** com contas de usuário. Cada pessoa monta sua lista (*Quero ver / Assistindo / Assistido* para filmes, *Quero ler / Lendo / Lido* para livros) e dá notas de 1 a 10. A tela inicial mostra um destaque rotativo, os filmes em cartaz e as próximas estreias nos cinemas do Brasil, os livros em alta da semana, lançamentos e os mais bem avaliados. Um seletor no topo alterna entre *Tudo*, *Filmes* e *Livros*.
 
-Os filmes vêm do [TMDB](https://www.themoviedb.org), com título e sinopse em português, pôster, imagem de fundo e direção. A prateleira **Em cartaz** mostra os filmes em exibição nos cinemas do Brasil e se atualiza sozinha a cada 12 horas. Os livros vêm do [Open Library](https://openlibrary.org), com capa, autor, ano, páginas e sinopse. Também dá para cadastrar qualquer obra manualmente.
+Os filmes vêm do [TMDB](https://www.themoviedb.org), com título e sinopse em português, pôster, imagem de fundo, direção, duração, elenco e trailer. Os livros vêm do [Open Library](https://openlibrary.org), com capa, autoria, ano, páginas e sinopse. Também dá para cadastrar qualquer obra manualmente.
 
-Backend em Flask + SQLite; interface em HTML/CSS/JS puro servida em `/`.
+Feito com Flask (fábrica de aplicação, blueprints, Flask-SQLAlchemy e Flask-Migrate) e SQLite. A interface é HTML, CSS e JavaScript puro em módulos, sem etapa de build.
 
-## Instalação
+## Como rodar
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-python app.py
+flask db upgrade
+flask run --debug
 ```
 
 Acesse http://127.0.0.1:5000/, crie uma conta e use **+ Adicionar** no Catálogo para buscar filmes e livros.
+
+- O arquivo `.flaskenv` já diz ao comando `flask` onde está o app (`FLASK_APP=bookmovie`).
+- `flask db upgrade` cria o banco em `instance/bookmovie.db` ou o atualiza para a versão mais nova. Rode de novo sempre que atualizar o código.
+- A chave das sessões de login é gerada em `instance/secret_key` na primeira execução. A pasta `instance/` não vai para o git.
 
 ### Token do TMDB
 
@@ -25,76 +30,113 @@ Os filmes precisam de um token de leitura gratuito do TMDB. Crie uma conta em th
 TMDB_READ_TOKEN=seu_token_aqui
 ```
 
-O `.env` não vai para o git. Sem o token o site funciona, mas sem busca de filmes e sem "Em cartaz" automático.
+O comando `flask` lê o `.env` sozinho, e o `.env` não vai para o git. Sem o token o site funciona, mas sem filmes do TMDB.
 
-Comandos úteis:
+### Comandos
 
 ```powershell
-flask --app app sync-cinemas   # atualiza "Em cartaz" e "Em breve nos cinemas" agora
-flask --app app sync-books     # atualiza "Livros em alta" agora (o Open Library pode demorar)
+flask sync-cinemas    # atualiza "Em cartaz" e "Em breve nos cinemas" agora (o site também faz isso a cada 12 h)
+flask sync-books      # atualiza "Livros em alta" agora (a cada 24 h pelo site; o Open Library pode demorar)
+flask db migrate -m "o que mudou"   # depois de mudar bookmovie/models.py, gera uma nova migração
 ```
 
-O banco fica em `instance/bookmovie.db`. A chave das sessões de login é gerada em `instance/secret_key` na primeira execução. Para definir outra, use a variável de ambiente `BOOKMOVIE_SECRET_KEY`. A pasta `instance/` não vai para o git.
+### Configuração e produção
 
-Bancos da versão anterior (só filmes) são migrados sozinhos na primeira execução. As tabelas antigas ficam guardadas como `legacy_movies` e `legacy_user_movies`.
+Qualquer configuração do Flask pode vir de uma variável de ambiente com o prefixo `BOOKMOVIE_`, por exemplo `BOOKMOVIE_SECRET_KEY` ou `BOOKMOVIE_SESSION_COOKIE_SECURE=true` (quando o site estiver em HTTPS). Para publicar, use um servidor WSGI com o `wsgi.py`, por exemplo:
 
-## Arquivos
+```powershell
+pip install waitress
+waitress-serve --port 8000 wsgi:app
+```
 
-- `app.py`: rotas, validação e autenticação
-- `models.py`: tabelas (`works`, `users`, `user_works`) e migração automática
-- `tmdb.py`: busca e importação de filmes e "Em cartaz" do TMDB
-- `openlibrary.py`: busca e importação de livros do Open Library
-- `templates/index.html`, `static/`: interface
-- `tests/`: testes (TMDB e Open Library são simulados; os testes nunca acessam a internet)
+## Páginas
+
+Cada tela tem um endereço próprio: dá para favoritar, compartilhar e usar o voltar e o avançar do navegador.
+
+| Endereço | O que mostra |
+|---|---|
+| `/` | Início |
+| `/catalogo` | Catálogo. Filtros no endereço: `tipo` (filme, livro), `busca`, `genero`, `ano`, `mostrar` (em-cartaz, em-breve, em-alta), `ordem` (adicionados, mais-novos, mais-antigos, melhor-avaliados, titulo, estreia, em-alta) e `pagina` |
+| `/minha-lista` | Sua lista: `tipo`, `status` (quero, em-andamento, concluidos) e `pagina` |
+| `/obra/<id>` | Página da obra: dados, nota da comunidade, sua lista e sua nota, sinopse, trailer, elenco e obras parecidas |
+
+## Estrutura do código
+
+```
+bookmovie/
+  __init__.py      create_app(): monta o app (configuração, extensões, blueprints, erros, segurança, comandos)
+  config.py        configuração padrão e chave das sessões
+  extensions.py    db (SQLAlchemy) e migrate (Flask-Migrate)
+  models.py        tabelas: works, users, user_works, app_state
+  auth.py          sessão de login: current_user(), login_required
+  security.py      cabeçalhos de segurança (Content-Security-Policy) e bloqueio de envios vindos de outros sites
+  errors.py        erros em JSON na API e página de erro no site
+  cli.py           comandos flask sync-cinemas e sync-books
+  pages.py         páginas do site
+  api/             rotas JSON em /api: auth, works, me e sources (busca, importação, sincronização)
+  services/        regras do sistema: validação, consultas, obras, listas, contas, fontes externas e sincronização
+  integrations/    clientes do TMDB e do Open Library (HTTP com nova tentativa e cache em memória)
+  templates/       base.html, app.html, partials/ (topo, rodapé, janelas) e errors/
+  static/          css/main.css, img/favicon.svg e js/ (core, components, features, views, main.js)
+migrations/        migrações do banco (Flask-Migrate / Alembic)
+tests/             testes (TMDB e Open Library são simulados: os testes nunca acessam a internet)
+wsgi.py            entrada para servidores de produção
+```
+
+As rotas (`pages.py` e `api/`) só leem o pedido e devolvem a resposta. As regras ficam em `services/`, que usa `models.py` e `integrations/`.
 
 ## API
 
-Erros seguem o formato `{"error": ..., "message": ...}`. Rotas marcadas com 🔒 exigem login (cookie de sessão).
+Todas as rotas da API começam com `/api`. Os erros seguem o formato `{"error": ..., "message": ...}`, com mensagens em português. Rotas marcadas com 🔒 exigem login (cookie de sessão). Envios (POST, PUT, PATCH, DELETE) vindos de outros sites são recusados com 403.
 
 Uma **obra** tem: `kind` (`movie` ou `book`), `title`, `creator` (direção ou autoria), `year`, `genre`, `synopsis`, `cover_url`, `backdrop_url`, `pages` e `trending_rank` (só livros: posição em "em alta"), `in_theaters`, `coming_soon` e `release_date` (só filmes: estreia no Brasil, AAAA-MM-DD). Também traz `avg_rating` e `ratings_count` (notas de todos os usuários) e `my_status` e `my_rating` (do usuário logado). Os status são `want`, `in_progress` e `done`.
 
 ### Conta
 | Método | Rota | Descrição |
 |---|---|---|
-| POST | `/auth/register` | Cria conta e já entra (`username` 3–30 caracteres, `password` 6–128) |
-| POST | `/auth/login` | Entra (`username`, `password`) |
-| POST | `/auth/logout` | Sai |
-| GET | `/auth/me` | Usuário atual (`{"user": null}` se não estiver logado) |
+| POST | `/api/auth/register` | Cria conta e já entra (`username` 3–30 caracteres, `password` 6–128) |
+| POST | `/api/auth/login` | Entra (`username`, `password`) |
+| POST | `/api/auth/logout` | Sai |
+| GET | `/api/auth/me` | Usuário atual (`{"user": null}` se não estiver logado) |
 
 ### Catálogo
 | Método | Rota | Descrição |
 |---|---|---|
-| GET | `/works` | Lista. Filtros: `kind`, `q` (título/criador), `genre`, `year`, `in_theaters=1`, `coming_soon=1`, `released=1` (sem as estreias futuras), `trending=1`; 🔒 `status` ou `mine=1` (sua lista). Ordenação: `sort` (title, creator, year, rating, genre, id, release_date, trending_rank) e `order` (asc/desc). Paginação: `page` e `per_page` (retorna `{items, page, per_page, total}`) |
-| GET | `/works/stats?kind=` | Total, quantidade por tipo e por gênero, em cartaz, nota média |
-| GET | `/works/<id>` | Detalhes |
-| POST 🔒 | `/works` | Adiciona (obrigatórios: kind, title, creator) |
-| PUT 🔒 / PATCH 🔒 | `/works/<id>` | Substitui / atualiza parcialmente |
-| DELETE 🔒 | `/works/<id>` | Remove (apaga também as notas e listas dessa obra) |
+| GET | `/api/works` | Lista. Filtros: `kind`, `q` (título/criador), `genre`, `year`, `in_theaters=1`, `coming_soon=1`, `released=1` (sem as estreias futuras), `trending=1`; 🔒 `status` ou `mine=1` (sua lista). Ordenação: `sort` (title, creator, year, rating, genre, id, release_date, trending_rank) e `order` (asc/desc). Paginação: `page` e `per_page` (retorna `{items, page, per_page, total}`) |
+| GET | `/api/works/stats?kind=` | Total, quantidade por tipo e por gênero, em cartaz, nota média |
+| GET | `/api/works/<id>` | Detalhes |
+| POST 🔒 | `/api/works` | Adiciona (obrigatórios: kind, title, creator) |
+| PUT 🔒 / PATCH 🔒 | `/api/works/<id>` | Substitui / atualiza parcialmente |
+| DELETE 🔒 | `/api/works/<id>` | Remove (apaga também as notas e listas dessa obra) |
+| GET | `/api/works/<id>/extras` | Filmes do TMDB: duração, elenco e trailer (guardados em memória por 24 h). Livros do Open Library sem sinopse ou gênero: completa e salva |
 
 ### Fontes externas (TMDB e Open Library)
 | Método | Rota | Descrição |
 |---|---|---|
-| GET | `/config` | `tmdb_enabled` e quando os cinemas e os livros em alta foram atualizados pela última vez |
-| GET | `/external/movies/search?q=` | Busca filmes no TMDB. Cada resultado traz `in_catalog_id` se já estiver no catálogo |
-| GET | `/external/books/search?q=` | Busca livros no Open Library (mesmo formato) |
-| POST 🔒 | `/works/import` | Importa: `{"source": "tmdb", "external_id": "693134"}` ou `{"source": "openlibrary", "external_id": "/works/OL…W"}`. Se já existir, devolve o existente. Um filme cadastrado à mão com mesmo ano e mesmo título ou diretor é completado em vez de duplicado |
-| POST | `/tmdb/sync-now-playing` | Atualiza "Em cartaz" e "Em breve" se a última atualização tiver mais de 12 h. Com `{"force": true}` 🔒, atualiza na hora |
-| POST | `/openlibrary/sync-trending` | Atualiza os livros em alta da semana se a última atualização tiver mais de 24 h. Com `{"force": true}` 🔒, atualiza na hora |
-| GET | `/works/<id>/extras` | Filmes do TMDB: duração, elenco e trailer (guardados em memória por 24 h). Livros do Open Library sem sinopse ou gênero: completa e salva |
+| GET | `/api/config` | `tmdb_enabled` e quando os cinemas e os livros em alta foram atualizados pela última vez |
+| GET | `/api/search/movies?q=` | Busca filmes no TMDB. Cada resultado traz `in_catalog_id` se já estiver no catálogo |
+| GET | `/api/search/books?q=` | Busca livros no Open Library (mesmo formato) |
+| POST 🔒 | `/api/works/import` | Importa: `{"source": "tmdb", "external_id": "693134"}` ou `{"source": "openlibrary", "external_id": "/works/OL…W"}`. Se já existir, devolve o existente. Um filme cadastrado à mão com mesmo ano e mesmo título ou diretor é completado em vez de duplicado |
+| POST | `/api/sync/cinemas` | Atualiza "Em cartaz" e "Em breve" se a última atualização tiver mais de 12 h. Com `{"force": true}` 🔒, atualiza na hora |
+| POST | `/api/sync/trending-books` | Atualiza os livros em alta da semana se a última atualização tiver mais de 24 h. Com `{"force": true}` 🔒, atualiza na hora |
 
 ### Minha lista
 | Método | Rota | Descrição |
 |---|---|---|
-| PUT 🔒 | `/me/works/<id>` | Define `status` e/ou `rating` (0–10 ou null). Dar nota sem status marca como concluído |
-| DELETE 🔒 | `/me/works/<id>` | Tira a obra da sua lista |
-| GET 🔒 | `/me/stats?kind=` | Contagem por status (geral e por tipo), quantas você avaliou, sua nota média |
+| PUT 🔒 | `/api/me/works/<id>` | Define `status` e/ou `rating` (0–10 ou null). Dar nota sem status marca como concluído |
+| DELETE 🔒 | `/api/me/works/<id>` | Tira a obra da sua lista |
+| GET 🔒 | `/api/me/stats?kind=` | Contagem por status (geral e por tipo), quantas você avaliou, sua nota média |
 
-## Testes
+## Testes e qualidade
 
 ```powershell
 pip install -r requirements-dev.txt
-python -m pytest -q
+python -m pytest
+ruff check .
+ruff format .
 ```
+
+A configuração do pytest e do ruff fica em `pyproject.toml`.
 
 ## Créditos
 

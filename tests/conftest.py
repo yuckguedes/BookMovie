@@ -1,14 +1,9 @@
-import os
-import sys
-
 import pytest
 from sqlalchemy.pool import StaticPool
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-import openlibrary  # noqa: E402
-import tmdb  # noqa: E402
-from app import create_app, db  # noqa: E402
+from bookmovie import create_app
+from bookmovie.extensions import db
+from bookmovie.integrations import openlibrary, tmdb
 
 
 @pytest.fixture(autouse=True)
@@ -20,7 +15,8 @@ def no_network(monkeypatch):
 
     monkeypatch.setattr(openlibrary, "fetch_json", blocked)
     monkeypatch.setattr(tmdb, "fetch_json", blocked)
-    tmdb._genre_cache.clear()
+    tmdb.genre_cache.clear()
+    tmdb.extras_cache.clear()
 
 
 @pytest.fixture
@@ -37,6 +33,8 @@ def app():
             },
         }
     )
+    with app.app_context():
+        db.create_all()
     yield app
     with app.app_context():
         db.session.remove()
@@ -51,7 +49,7 @@ def client(app):
 @pytest.fixture
 def register(client):
     def _register(username="ana", password="segredo1"):
-        return client.post("/auth/register", json={"username": username, "password": password})
+        return client.post("/api/auth/register", json={"username": username, "password": password})
 
     return _register
 
@@ -67,6 +65,6 @@ def make_work(client, logged_in):
     def _make(**overrides):
         payload = {"kind": "movie", "title": "Matrix", "creator": "Wachowski", "year": 1999, "genre": "Sci-Fi"}
         payload.update(overrides)
-        return client.post("/works", json=payload)
+        return client.post("/api/works", json=payload)
 
     return _make

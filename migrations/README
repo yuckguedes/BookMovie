@@ -1,0 +1,9 @@
+Migrações do banco de dados (Flask-Migrate + Alembic).
+
+Cada arquivo em versions/ descreve uma mudança no esquema, em ordem.
+
+  flask db upgrade                      aplica as migrações que faltam (rode depois de cada atualização)
+  flask db migrate -m "o que mudou"     gera uma nova migração depois de alterar bookmovie/models.py
+                                        (confira o arquivo gerado em versions/ antes de aplicar)
+  flask db downgrade                    desfaz a última migração
+  flask db current                      mostra em que versão o banco está

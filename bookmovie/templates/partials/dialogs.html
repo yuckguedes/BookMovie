@@ -1,0 +1,71 @@
+{# Entrar / criar conta #}
+<dialog id="auth-dialog" class="dialog auth-dialog" aria-labelledby="auth-heading">
+  <button class="close" type="button" data-close aria-label="Fechar">✕</button>
+  <h2 id="auth-heading" class="visually-hidden">Sua conta</h2>
+  <div class="tabs" role="tablist">
+    <button type="button" class="tab active" data-mode="login" role="tab">Entrar</button>
+    <button type="button" class="tab" data-mode="register" role="tab">Criar conta</button>
+  </div>
+  <form id="auth-form" class="form">
+    <label>Usuário <input id="auth-username" name="username" autocomplete="username" required minlength="3" maxlength="30"></label>
+    <label>Senha <input id="auth-password" name="password" type="password" autocomplete="current-password" required minlength="6" maxlength="128"></label>
+    <p id="auth-error" class="form-error" role="alert" hidden></p>
+    <button id="auth-submit" class="btn primary" type="submit">Entrar</button>
+    <p class="hint" id="auth-hint">Entre para dar notas e montar sua lista.</p>
+  </form>
+</dialog>
+
+{# Adicionar / editar obra #}
+<dialog id="edit-dialog" class="dialog edit-dialog" aria-labelledby="edit-title">
+  <button class="close" type="button" data-close aria-label="Fechar">✕</button>
+  <h2 id="edit-title">Adicionar ao catálogo</h2>
+  <div class="tabs" id="add-tabs" role="tablist">
+    <button type="button" class="tab" data-pane="search" data-source="tmdb" role="tab">🎬 Buscar filme</button>
+    <button type="button" class="tab" data-pane="search" data-source="openlibrary" role="tab">📖 Buscar livro</button>
+    <button type="button" class="tab" data-pane="manual" role="tab">✍ Manual</button>
+  </div>
+
+  <div id="pane-search">
+    <form id="source-search-form" class="source-search">
+      <input id="source-query" type="search" placeholder="Título, autor ou ISBN…" aria-label="Buscar" required minlength="2" maxlength="200">
+      <button class="btn primary" type="submit">Buscar</button>
+    </form>
+    <p class="hint left" id="search-hint"></p>
+    <div id="source-results" class="source-results" aria-live="polite"></div>
+  </div>
+
+  <form id="edit-form" class="form two-cols" hidden>
+    <label>Tipo
+      <select id="e-kind">
+        <option value="movie">🎬 Filme</option>
+        <option value="book">📖 Livro</option>
+      </select>
+    </label>
+    <label>Ano <input id="e-year" type="number" min="-3000" step="1"></label>
+    <label class="full">Título <input id="e-title" required maxlength="200"></label>
+    <label><span id="e-creator-label">Direção</span> <input id="e-creator" required maxlength="150"></label>
+    <label>Gênero <input id="e-genre" maxlength="50" list="genre-options"></label>
+    <label class="full">URL da capa / pôster <input id="e-cover" type="url" maxlength="500" placeholder="https://…"></label>
+    <label class="book-only">Páginas <input id="e-pages" type="number" min="1" max="20000"></label>
+    <label class="check movie-only"><input id="e-theaters" type="checkbox"> Em cartaz nos cinemas</label>
+    <label class="full">Sinopse <textarea id="e-synopsis" rows="4" maxlength="2000"></textarea></label>
+    <p id="edit-error" class="form-error full" role="alert" hidden></p>
+    <div class="actions full">
+      <button type="button" class="btn ghost" data-close>Cancelar</button>
+      <button type="submit" class="btn primary">Salvar</button>
+    </div>
+  </form>
+  <datalist id="genre-options"></datalist>
+</dialog>
+
+{# Confirmação (ex.: excluir do catálogo) #}
+<dialog id="confirm-dialog" class="dialog confirm-dialog" aria-labelledby="confirm-title">
+  <form method="dialog" class="form">
+    <h2 id="confirm-title">Tem certeza?</h2>
+    <p id="confirm-message" class="muted"></p>
+    <div class="actions">
+      <button class="btn ghost" value="cancel" type="submit">Cancelar</button>
+      <button id="confirm-ok" class="btn danger" value="ok" type="submit">Confirmar</button>
+    </div>
+  </form>
+</dialog>

@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+
+{% block head %}
+  {% if boot.work %}
+  <meta property="og:site_name" content="BookMovie">
+  <meta property="og:title" content="{{ title }}">
+  <meta property="og:description" content="{{ description }}">
+  <meta property="og:type" content="{{ 'video.movie' if boot.work.kind == 'movie' else 'book' }}">
+  {% if boot.work.cover_url %}<meta property="og:image" content="{{ boot.work.cover_url }}">{% endif %}
+  {% endif %}
+  <script type="module" src="{{ url_for('static', filename='js/main.js') }}"></script>
+{% endblock %}
+
+{% block main %}
+  <noscript><p class="empty">O BookMovie precisa do JavaScript ativado no navegador.</p></noscript>
+{% endblock %}
+
+{% block body_end %}
+  {% include "partials/dialogs.html" %}
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script id="boot-data" type="application/json">{{ boot|tojson }}</script>
+{% endblock %}

@@ -2,7 +2,7 @@
 
 import pytest
 
-import openlibrary
+from bookmovie.integrations import openlibrary
 
 DOM_CASMURRO = {
     "key": "/works/OL1003040W",
@@ -35,11 +35,19 @@ def fake_ol(monkeypatch):
         if path == "/works/OL1003040W.json":
             return WORK_JSON
         if path == "/trending/weekly.json":
-            return {"works": [
-                {"key": "/works/OL1W", "title": "Atomic Habits", "author_name": ["James Clear"], "first_publish_year": 2016, "cover_i": 1},
-                {"key": "/works/OL1003040W", "title": "Dom Casmurro", "author_name": ["Machado de Assis"]},
-                {"key": "/authors/OL9A", "title": "não é obra"},
-            ]}
+            return {
+                "works": [
+                    {
+                        "key": "/works/OL1W",
+                        "title": "Atomic Habits",
+                        "author_name": ["James Clear"],
+                        "first_publish_year": 2016,
+                        "cover_i": 1,
+                    },
+                    {"key": "/works/OL1003040W", "title": "Dom Casmurro", "author_name": ["Machado de Assis"]},
+                    {"key": "/authors/OL9A", "title": "não é obra"},
+                ]
+            }
         if path == "/works/OL1W.json":
             return {"description": "Small habits.", "subjects": ["Self-help", "Habits"]}
         raise openlibrary.OpenLibraryError("404")
@@ -81,12 +89,12 @@ def test_normalize_doc():
 
 
 def test_search_endpoint(client, fake_ol):
-    res = client.get("/external/books/search?q=casmurro")
+    res = client.get("/api/search/books?q=casmurro")
     assert res.status_code == 200
     results = res.get_json()["results"]
     assert [r["title"] for r in results] == ["Dom Casmurro"]  # chaves que não são obras ficam de fora
     assert results[0]["in_catalog_id"] is None
-    assert client.get("/external/books/search?q=a").status_code == 400
+    assert client.get("/api/search/books?q=a").status_code == 400
 
 
 def test_search_endpoint_when_open_library_is_down(client, monkeypatch):
@@ -94,28 +102,33 @@ def test_search_endpoint_when_open_library_is_down(client, monkeypatch):
         raise openlibrary.OpenLibraryError("timeout")
 
     monkeypatch.setattr(openlibrary, "fetch_json", boom)
-    res = client.get("/external/books/search?q=casmurro")
+    res = client.get("/api/search/books?q=casmurro")
     assert res.status_code == 502
     assert "Open Library" in res.get_json()["message"]
 
 
 def test_import_creates_book_once(client, logged_in, fake_ol):
     payload = {"source": "openlibrary", "external_id": "/works/OL1003040W"}
-    res = client.post("/works/import", json=payload)
+    res = client.post("/api/works/import", json=payload)
     assert res.status_code == 201
     book = res.get_json()
-    assert (book["kind"], book["title"], book["creator"], book["pages"]) == ("book", "Dom Casmurro", "Machado de Assis", 269)
+    assert (book["kind"], book["title"], book["creator"], book["pages"]) == (
+        "book",
+        "Dom Casmurro",
+        "Machado de Assis",
+        269,
+    )
     assert book["synopsis"] == "Dom Casmurro narra a vida de Bentinho."
     assert book["source"] == "openlibrary"
 
     # Importar de novo devolve o mesmo, sem duplicar
-    again = client.post("/works/import", json=payload)
+    again = client.post("/api/works/import", json=payload)
     assert again.status_code == 200
     assert again.get_json()["id"] == book["id"]
-    assert client.get("/works/stats").get_json()["by_kind"]["book"] == 1
+    assert client.get("/api/works/stats").get_json()["by_kind"]["book"] == 1
 
     # A busca passa a indicar que já está no catálogo
-    results = client.get("/external/books/search?q=casmurro").get_json()["results"]
+    results = client.get("/api/search/books?q=casmurro").get_json()["results"]
     assert results[0]["in_catalog_id"] == book["id"]
 
 
@@ -128,7 +141,7 @@ def test_import_without_synopsis_when_work_json_fails(client, logged_in, fake_ol
         return original(path, params)
 
     monkeypatch.setattr(openlibrary, "fetch_json", no_work_json)
-    res = client.post("/works/import", json={"source": "openlibrary", "external_id": "/works/OL1003040W"})
+    res = client.post("/api/works/import", json={"source": "openlibrary", "external_id": "/works/OL1003040W"})
     assert res.status_code == 201
     assert res.get_json()["synopsis"] is None
 
@@ -143,34 +156,34 @@ def test_import_without_synopsis_when_work_json_fails(client, logged_in, fake_ol
     ],
 )
 def test_import_errors(client, logged_in, fake_ol, payload, status):
-    assert client.post("/works/import", json=payload).status_code == status
+    assert client.post("/api/works/import", json=payload).status_code == status
 
 
 def test_sync_trending_books(app, client, logged_in, fake_ol):
     # Dom Casmurro já está no catálogo: entra no ranking sem duplicar
-    client.post("/works/import", json={"source": "openlibrary", "external_id": "/works/OL1003040W"})
-    body = client.post("/openlibrary/sync-trending", json={}).get_json()
+    client.post("/api/works/import", json={"source": "openlibrary", "external_id": "/works/OL1003040W"})
+    body = client.post("/api/sync/trending-books", json={}).get_json()
     assert (body["updated"], body["count"], body["added"]) == (True, 2, 1)
 
-    trending = client.get("/works?trending=1&sort=trending_rank").get_json()
+    trending = client.get("/api/works?trending=1&sort=trending_rank").get_json()
     assert [(w["title"], w["trending_rank"]) for w in trending] == [("Atomic Habits", 1), ("Dom Casmurro", 2)]
     assert trending[0]["synopsis"] is None  # o ranking não traz sinopse
 
     # Logo depois não consulta de novo; com force e login, sim
-    assert client.post("/openlibrary/sync-trending", json={}).get_json()["reason"] == "fresh"
-    assert client.post("/openlibrary/sync-trending", json={"force": True}).get_json()["updated"] is True
-    assert client.get("/config").get_json()["trending_books_synced_at"] is not None
+    assert client.post("/api/sync/trending-books", json={}).get_json()["reason"] == "fresh"
+    assert client.post("/api/sync/trending-books", json={"force": True}).get_json()["updated"] is True
+    assert client.get("/api/config").get_json()["trending_books_synced_at"] is not None
 
 
 def test_sync_trending_force_requires_login(client, fake_ol):
-    assert client.post("/openlibrary/sync-trending", json={"force": True}).status_code == 401
+    assert client.post("/api/sync/trending-books", json={"force": True}).status_code == 401
 
 
 def test_book_extras_fill_missing_synopsis_and_genre(client, logged_in, fake_ol):
-    client.post("/openlibrary/sync-trending", json={})
-    book = client.get("/works?trending=1&sort=trending_rank").get_json()[0]
-    extras = client.get(f"/works/{book['id']}/extras").get_json()
+    client.post("/api/sync/trending-books", json={})
+    book = client.get("/api/works?trending=1&sort=trending_rank").get_json()[0]
+    extras = client.get(f"/api/works/{book['id']}/extras").get_json()
     assert extras["work"]["synopsis"] == "Small habits."
     assert extras["work"]["genre"] == "Autoajuda"
     # Já completo: não consulta de novo
-    assert client.get(f"/works/{book['id']}/extras").get_json() == {}
+    assert client.get(f"/api/works/{book['id']}/extras").get_json() == {}

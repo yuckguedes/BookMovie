@@ -1,0 +1,22 @@
+{% set nav_items = [("home", "pages.home", "Início"), ("catalog", "pages.catalog", "Catálogo"), ("list", "pages.my_list", "Minha lista")] %}
+<header class="topbar">
+  <a class="logo" href="{{ url_for('pages.home') }}" aria-label="BookMovie, página inicial">
+    <span class="logo-icons" aria-hidden="true">📖🎬</span> <span class="logo-book">Book</span>Movie
+  </a>
+  <nav class="nav" aria-label="Principal">
+    {% for key, endpoint, label in nav_items %}
+    <a href="{{ url_for(endpoint) }}" data-nav="{{ key }}"{% if view == key %} class="active" aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  {% if interactive %}
+  <div class="kind-switch" role="radiogroup" aria-label="Tipo de obra">
+    <button type="button" data-kind="" role="radio" aria-checked="true">Tudo</button>
+    <button type="button" data-kind="movie" role="radio" aria-checked="false"><span aria-hidden="true">🎬</span><span class="kind-label"> Filmes</span></button>
+    <button type="button" data-kind="book" role="radio" aria-checked="false"><span aria-hidden="true">📖</span><span class="kind-label"> Livros</span></button>
+  </div>
+  {% endif %}
+  <form id="search-form" class="search" role="search" action="{{ url_for('pages.catalog') }}" method="get">
+    <input id="search" name="busca" type="search" maxlength="200" placeholder="Buscar título, diretor ou autor…" aria-label="Buscar no catálogo">
+  </form>
+  {% if interactive %}<div id="account" class="account"></div>{% endif %}
+</header>

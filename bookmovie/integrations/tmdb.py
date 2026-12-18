@@ -1,16 +1,13 @@
-"""Integração com a API do TMDB (filmes). Exige o token de leitura em TMDB_READ_TOKEN.
+"""Cliente da API do TMDB (filmes). Exige o token de leitura em TMDB_READ_TOKEN.
 
 Documentação: https://developer.themoviedb.org/docs
 Este produto usa a API do TMDB, mas não é endossado nem certificado pelo TMDB.
 """
 
-import json
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
-
 from flask import current_app
+
+from . import http
+from .cache import TTLCache
 
 BASE_URL = "https://api.themoviedb.org/3"
 POSTER_URL = "https://image.tmdb.org/t/p/w500{}"
@@ -18,17 +15,14 @@ PROFILE_URL = "https://image.tmdb.org/t/p/w185{}"
 BACKDROP_URL = "https://image.tmdb.org/t/p/w1280{}"
 LANGUAGE = "pt-BR"
 REGION = "BR"
-USER_AGENT = "BookMovie/0.1 (projeto pessoal)"
 TIMEOUT = 15
 ATTEMPTS = 2
 
-EXTRAS_MAX_AGE = 24 * 3600  # segundos
-
-_genre_cache = {}
-_extras_cache = {}  # id -> (momento, dados)
+genre_cache = TTLCache(ttl_seconds=24 * 3600, max_size=4)  # nomes dos gêneros
+extras_cache = TTLCache(ttl_seconds=24 * 3600, max_size=512)  # elenco, trailer e duração por filme
 
 
-class TMDBError(Exception):
+class TMDBError(http.ExternalAPIError):
     """Falha ao falar com o TMDB (rede, token inválido ou resposta inesperada)."""
 
 
@@ -40,35 +34,24 @@ def fetch_json(path, params=None):
     token = current_app.config.get("TMDB_READ_TOKEN")
     if not token:
         raise TMDBError("Token do TMDB não configurado.")
-    url = BASE_URL + path
-    if params:
-        url += "?" + urllib.parse.urlencode(params)
-    req = urllib.request.Request(url, headers={
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/json",
-        "User-Agent": USER_AGENT,
-    })
-    last_error = None
-    for _ in range(ATTEMPTS):
-        try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
-                return json.load(res)
-        except urllib.error.HTTPError as exc:
-            if exc.code < 500 and exc.code != 429:
-                raise TMDBError(f"TMDB respondeu {exc.code}") from exc  # ex.: token inválido
-            last_error = exc
-        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
-            last_error = exc
-    raise TMDBError(str(last_error)) from last_error
+    return http.get_json(
+        BASE_URL + path,
+        params=params,
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=TIMEOUT,
+        attempts=ATTEMPTS,
+        error=TMDBError,
+    )
 
 
 def genre_names():
-    """Mapa id -> nome dos gêneros em português (guardado em memória após a 1ª consulta)."""
-    if not _genre_cache:
+    """Mapa id -> nome dos gêneros em português (guardado em memória por 24 h)."""
+    genres = genre_cache.get(LANGUAGE)
+    if genres is None:
         data = fetch_json("/genre/movie/list", {"language": LANGUAGE})
-        for g in data.get("genres", []):
-            _genre_cache[g["id"]] = g["name"]
-    return _genre_cache
+        genres = {g["id"]: g["name"] for g in data.get("genres", []) if "id" in g}
+        genre_cache.set(LANGUAGE, genres)
+    return genres
 
 
 def _year(date_text):
@@ -89,9 +72,7 @@ def _genre_label(name):
 def normalize_result(item, genres=None):
     """Converte um item de busca/listagem do TMDB (sem créditos) no formato do BookMovie."""
     genre_ids = item.get("genre_ids") or []
-    genre = None
-    if genres and genre_ids:
-        genre = _genre_label(genres.get(genre_ids[0]))
+    genre = _genre_label(genres.get(genre_ids[0])) if genres and genre_ids else None
     return {
         "kind": "movie",
         "source": "tmdb",
@@ -107,7 +88,8 @@ def normalize_result(item, genres=None):
 
 
 def search_movies(query, limit=12):
-    data = fetch_json("/search/movie", {"query": query, "language": LANGUAGE, "include_adult": "false", "page": 1})
+    params = {"query": query, "language": LANGUAGE, "include_adult": "false", "page": 1}
+    data = fetch_json("/search/movie", params)
     results = data.get("results") if isinstance(data, dict) else None
     if not isinstance(results, list):
         raise TMDBError("Resposta inesperada do TMDB.")
@@ -119,13 +101,14 @@ def search_movies(query, limit=12):
 
 
 def get_movie(movie_id):
-    """Detalhes completos (inclui direção). Retorna None se o filme não existir."""
+    """Detalhes completos (inclui direção e estreia no Brasil). Retorna None se o filme não existir."""
     if not str(movie_id).isdigit():
         return None
+    params = {"language": LANGUAGE, "append_to_response": "credits,release_dates"}
     try:
-        data = fetch_json(f"/movie/{movie_id}", {"language": LANGUAGE, "append_to_response": "credits,release_dates"})
+        data = fetch_json(f"/movie/{movie_id}", params)
     except TMDBError as exc:
-        if "404" in str(exc):
+        if exc.status == 404:
             return None
         raise
     movie = normalize_result(data)
@@ -139,7 +122,7 @@ def get_movie(movie_id):
 
 
 def brazil_release_date(data):
-    """Data de estreia nos cinemas do Brasil (AAAA-MM-DD); se não houver, a data de lançamento original."""
+    """Estreia nos cinemas do Brasil (AAAA-MM-DD); se não houver, a data de lançamento original."""
     dates = []
     for country in (data.get("release_dates") or {}).get("results") or []:
         if country.get("iso_3166_1") != REGION:
@@ -154,43 +137,42 @@ def brazil_release_date(data):
     return release[:10] if isinstance(release, str) and len(release) >= 10 else None
 
 
-def _pick_trailer(videos):
+def pick_trailer(videos):
     """Melhor vídeo do YouTube: trailer em português, depois em inglês, depois teaser."""
     youtube = [v for v in videos if v.get("site") == "YouTube" and v.get("key")]
     for kind in ("Trailer", "Teaser"):
         for lang in ("pt", "en", None):
-            for v in youtube:
-                if v.get("type") == kind and (lang is None or v.get("iso_639_1") == lang):
-                    return {"key": v["key"], "name": v.get("name"), "language": v.get("iso_639_1")}
+            for video in youtube:
+                if video.get("type") == kind and (lang is None or video.get("iso_639_1") == lang):
+                    return {"key": video["key"], "name": video.get("name"), "language": video.get("iso_639_1")}
     return None
 
 
 def get_extras(movie_id):
     """Duração, elenco principal e trailer. Guardado em memória por 24 h."""
     movie_id = str(movie_id)
-    cached = _extras_cache.get(movie_id)
-    if cached and time.time() - cached[0] < EXTRAS_MAX_AGE:
-        return cached[1]
-    data = fetch_json(f"/movie/{movie_id}", {
-        "language": LANGUAGE,
-        "append_to_response": "credits,videos",
-        "include_video_language": "pt,en",
-    })
+    extras = extras_cache.get(movie_id)
+    if extras is not None:
+        return extras
+    data = fetch_json(
+        f"/movie/{movie_id}",
+        {"language": LANGUAGE, "append_to_response": "credits,videos", "include_video_language": "pt,en"},
+    )
     cast = [
         {
-            "name": c.get("name"),
-            "character": c.get("character") or None,
-            "photo_url": _image(PROFILE_URL, c.get("profile_path")),
+            "name": person.get("name"),
+            "character": person.get("character") or None,
+            "photo_url": _image(PROFILE_URL, person.get("profile_path")),
         }
-        for c in ((data.get("credits") or {}).get("cast") or [])[:10]
-        if c.get("name")
+        for person in ((data.get("credits") or {}).get("cast") or [])[:12]
+        if person.get("name")
     ]
     extras = {
         "runtime": data.get("runtime") or None,
         "cast": cast,
-        "trailer": _pick_trailer((data.get("videos") or {}).get("results") or []),
+        "trailer": pick_trailer((data.get("videos") or {}).get("results") or []),
     }
-    _extras_cache[movie_id] = (time.time(), extras)
+    extras_cache.set(movie_id, extras)
     return extras
 
 

@@ -3,6 +3,7 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
 
 # Dados locais: banco, backups e chave das sessões (nunca versionar)
 instance/
