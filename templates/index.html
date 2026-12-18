@@ -63,7 +63,9 @@
   </main>
 
   <footer class="footer">
-    BookMovie · Dados de livros: <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>
+    BookMovie · Dados de filmes: <a href="https://www.themoviedb.org" target="_blank" rel="noopener">TMDB</a>
+    · Dados de livros: <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>
+    <br><small>Este produto usa a API do TMDB, mas não é endossado nem certificado pelo TMDB.</small>
   </footer>
 
   <!-- Detalhes da obra -->
@@ -93,16 +95,17 @@
     <button class="close" data-close aria-label="Fechar">✕</button>
     <h2 id="edit-title">Adicionar ao catálogo</h2>
     <div class="tabs" id="add-tabs" role="tablist">
-      <button type="button" class="tab active" data-pane="search">📖 Buscar livro</button>
-      <button type="button" class="tab" data-pane="manual">✍ Cadastrar manualmente</button>
+      <button type="button" class="tab" data-pane="search" data-source="tmdb">🎬 Buscar filme</button>
+      <button type="button" class="tab" data-pane="search" data-source="openlibrary">📖 Buscar livro</button>
+      <button type="button" class="tab" data-pane="manual">✍ Manual</button>
     </div>
 
     <div id="pane-search">
       <form id="ol-form" class="ol-search">
-        <input id="ol-query" type="search" placeholder="Título, autor ou ISBN…" aria-label="Buscar livro no Open Library" required minlength="2">
+        <input id="ol-query" type="search" placeholder="Título, autor ou ISBN…" aria-label="Buscar" required minlength="2">
         <button class="btn primary" type="submit">Buscar</button>
       </form>
-      <p class="hint left">Os dados e capas vêm do <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>. Filmes ainda são cadastrados manualmente.</p>
+      <p class="hint left" id="search-hint"></p>
       <div id="ol-results" class="ol-results"></div>
     </div>
 

@@ -128,7 +128,7 @@ def test_import_without_synopsis_when_work_json_fails(client, logged_in, fake_ol
 @pytest.mark.parametrize(
     "payload,status",
     [
-        ({"source": "tmdb", "external_id": "/works/OL1W"}, 400),
+        ({"source": "goodreads", "external_id": "/works/OL1W"}, 400),
         ({"source": "openlibrary"}, 400),
         ({"source": "openlibrary", "external_id": "../../etc"}, 404),
         ({"source": "openlibrary", "external_id": "/works/OL999W"}, 404),

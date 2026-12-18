@@ -28,6 +28,9 @@ const state = {
   listTab: "",
   listPage: 1,
   current: null, // obra aberta no diálogo de detalhes
+  config: { tmdb_enabled: false, now_playing_synced_at: null },
+  searchSource: "openlibrary",
+  syncTried: false,
   editingId: null,
   authMode: "login",
 };
@@ -269,7 +272,7 @@ function shelvesFor(kind) {
 function bookEmptyState() {
   return h("div", { class: "empty" },
     "Nenhum livro no catálogo ainda. ",
-    h("button", { class: "btn small primary", type: "button", onclick: () => openAdd("search") }, "📖 Buscar livros"));
+    h("button", { class: "btn small primary", type: "button", onclick: () => openAdd("search", "openlibrary") }, "📖 Buscar livros"));
 }
 
 async function renderHome() {
@@ -303,6 +306,25 @@ async function renderHome() {
       ? results[0].items[0]
       : results[0].items[0] || results.flatMap((r) => r.items)[0];
   renderHero(featured);
+  maybeSyncNowPlaying();
+}
+
+/** Atualiza "Em cartaz" pelo TMDB quando a última sincronia tem mais de 12 h (no máximo 1 vez por visita). */
+async function maybeSyncNowPlaying() {
+  if (!state.config.tmdb_enabled || state.syncTried) return;
+  const last = state.config.now_playing_synced_at ? Date.parse(state.config.now_playing_synced_at) : 0;
+  if (Date.now() - last < 12 * 3600 * 1000) return;
+  state.syncTried = true;
+  try {
+    const result = await api("/tmdb/sync-now-playing", { method: "POST", body: {} });
+    if (result.synced_at) state.config.now_playing_synced_at = result.synced_at;
+    if (result.updated) {
+      toast(`Em cartaz atualizado: ${result.count} filmes nos cinemas.`);
+      if (state.route === "home") renderHome();
+    }
+  } catch {
+    /* sem rede ou TMDB fora do ar: a tela segue com o que já tem */
+  }
 }
 
 function renderHero(work) {
@@ -314,15 +336,16 @@ function renderHero(work) {
         h("h1", {}, state.kind === "book" ? "Sua estante de livros" : "Seu catálogo de filmes e livros"),
         h("p", {}, state.kind === "book"
           ? "Busque livros no Open Library e monte sua estante: o que quer ler, o que está lendo e o que já leu."
-          : "Busque livros no Open Library ou cadastre filmes para começar."),
+          : "Busque filmes no TMDB e livros no Open Library para começar."),
         h("div", { class: "actions" },
-          h("button", { class: "btn primary", type: "button", onclick: () => openAdd("search") }, "📖 Buscar livros")))
+          h("button", { class: "btn primary", type: "button", onclick: () => openAdd("search", state.kind === "book" ? "openlibrary" : undefined) }, state.kind === "book" ? "📖 Buscar livros" : "+ Adicionar")))
     );
     return;
   }
   const k = KIND[work.kind];
   const bg = h("div", { class: "hero-bg", style: coverBackground(work) });
-  if (work.cover_url) bg.style.backgroundImage = `url("${encodeURI(work.cover_url)}")`;
+  const heroImage = work.backdrop_url || work.cover_url;
+  if (heroImage) bg.style.backgroundImage = `url("${encodeURI(heroImage)}")`;
   const kicker = work.in_theaters ? "Em cartaz nos cinemas" : work.kind === "book" ? "Livro em destaque" : "Lançamento";
   hero.replaceChildren(
     bg,
@@ -538,8 +561,12 @@ function renderDetail() {
   }
 
   const meta = [w.year, w.genre, `${k.creator}: ${w.creator}`, w.pages ? `${w.pages} páginas` : null].filter(Boolean).join(" · ");
-  const source = w.source === "openlibrary"
-    ? h("div", { class: "source" }, "Dados: ", h("a", { href: `https://openlibrary.org${w.external_id}`, target: "_blank", rel: "noopener" }, "Open Library"))
+  const sourceLink = {
+    openlibrary: ["Open Library", `https://openlibrary.org${w.external_id}`],
+    tmdb: ["TMDB", `https://www.themoviedb.org/movie/${w.external_id}`],
+  }[w.source];
+  const source = sourceLink
+    ? h("div", { class: "source" }, "Dados: ", h("a", { href: sourceLink[1], target: "_blank", rel: "noopener" }, sourceLink[0]))
     : null;
 
   const manage = state.user
@@ -592,11 +619,41 @@ async function removeEntry(id) {
 
 // ------------------------------------------------------------------ adicionar / editar
 
-function showPane(pane) {
-  for (const tab of document.querySelectorAll("#add-tabs .tab")) tab.classList.toggle("active", tab.dataset.pane === pane);
+const SEARCH_SOURCES = {
+  tmdb: {
+    path: "/external/movies/search",
+    name: "TMDB",
+    placeholder: "Título do filme…",
+    hint: ["Os dados, pôsteres e sinopses vêm do ", h("a", { href: "https://www.themoviedb.org", target: "_blank", rel: "noopener" }, "TMDB"), ", em português."],
+    empty: "Nenhum filme encontrado. Tente o título original ou em português.",
+  },
+  openlibrary: {
+    path: "/external/books/search",
+    name: "Open Library",
+    placeholder: "Título, autor ou ISBN…",
+    hint: ["Os dados e capas vêm do ", h("a", { href: "https://openlibrary.org", target: "_blank", rel: "noopener" }, "Open Library"), ". A busca pode levar alguns segundos."],
+    empty: "Nenhum livro encontrado. Tente outro título ou o nome do autor.",
+  },
+};
+
+/** Mostra a aba de busca (de filmes ou livros) ou o formulário manual. */
+function showPane(pane, source) {
+  if (pane === "search") state.searchSource = source || state.searchSource;
+  for (const tab of document.querySelectorAll("#add-tabs .tab")) {
+    const on = tab.dataset.pane === pane && (pane !== "search" || tab.dataset.source === state.searchSource);
+    tab.classList.toggle("active", on);
+  }
   $("#pane-search").hidden = pane !== "search";
   $("#edit-form").hidden = pane !== "manual";
-  (pane === "search" ? $("#ol-query") : $("#e-title")).focus();
+  if (pane === "search") {
+    const src = SEARCH_SOURCES[state.searchSource];
+    $("#ol-query").placeholder = src.placeholder;
+    $("#search-hint").replaceChildren(...src.hint.map((n) => (n instanceof Node ? n.cloneNode(true) : n)));
+    $("#ol-results").replaceChildren();
+    $("#ol-query").focus();
+  } else {
+    $("#e-title").focus();
+  }
 }
 
 function setFormKind(kind) {
@@ -619,16 +676,20 @@ function fillEditor(work) {
   showFormError("#edit-error", "");
 }
 
-/** Abre o diálogo de adicionar: aba de busca de livros ou cadastro manual. */
-function openAdd(pane) {
+/** Abre o diálogo de adicionar. Sem argumentos, escolhe a busca pelo tipo selecionado no topo. */
+function openAdd(pane = "search", source) {
   if (!state.user) { openAuth("login", "Entre na sua conta para adicionar ao catálogo."); return; }
+  const tmdbOn = state.config.tmdb_enabled;
+  $("#add-tabs [data-source=tmdb]").hidden = !tmdbOn;
+  if (!source) source = state.kind === "book" || !tmdbOn ? "openlibrary" : "tmdb";
+  if (source === "tmdb" && !tmdbOn) pane = "manual";
   state.editingId = null;
   $("#edit-title").textContent = "Adicionar ao catálogo";
   $("#add-tabs").hidden = false;
   fillEditor(null);
   $("#work-dialog").close();
   $("#edit-dialog").showModal();
-  showPane(pane || (state.kind === "movie" ? "manual" : "search"));
+  showPane(pane, source);
 }
 
 function openEditor(work) {
@@ -669,15 +730,18 @@ async function submitEditor(ev) {
   }
 }
 
-async function searchOpenLibrary(ev) {
+async function searchExternal(ev) {
   ev.preventDefault();
+  const source = state.searchSource;
+  const src = SEARCH_SOURCES[source];
   const q = $("#ol-query").value.trim();
   const box = $("#ol-results");
-  box.replaceChildren(h("div", { class: "empty" }, "Buscando no Open Library… pode levar alguns segundos."));
+  box.replaceChildren(h("div", { class: "empty" }, `Buscando no ${src.name}…`));
   try {
-    const { results } = await api(`/external/books/search?${qs({ q })}`);
+    const { results } = await api(`${src.path}?${qs({ q })}`);
+    if (state.searchSource !== source) return; // trocou de aba durante a busca
     if (!results.length) {
-      box.replaceChildren(h("div", { class: "empty" }, "Nenhum livro encontrado. Tente outro título ou o nome do autor."));
+      box.replaceChildren(h("div", { class: "empty" }, src.empty));
       return;
     }
     box.replaceChildren(...results.map(resultItem));
@@ -686,25 +750,26 @@ async function searchOpenLibrary(ev) {
   }
 }
 
-function resultItem(book) {
-  const action = book.in_catalog_id
-    ? h("button", { class: "btn small ghost", type: "button", onclick: () => { $("#edit-dialog").close(); openWork(book.in_catalog_id); } }, "Abrir")
-    : h("button", { class: "btn small primary", type: "button", onclick: (ev) => importBook(book, ev.currentTarget) }, "+ Adicionar");
+function resultItem(item) {
+  const action = item.in_catalog_id
+    ? h("button", { class: "btn small ghost", type: "button", onclick: () => { $("#edit-dialog").close(); openWork(item.in_catalog_id); } }, "Abrir")
+    : h("button", { class: "btn small primary", type: "button", onclick: (ev) => importExternal(item, ev.currentTarget) }, "+ Adicionar");
+  const original = item.original_title && item.original_title !== item.title ? item.original_title : null;
   return h("div", { class: "ol-item" },
-    cover({ ...book, avg_rating: null }, { badges: false }),
+    cover({ ...item, avg_rating: null }, { badges: false }),
     h("div", { class: "info" },
-      h("strong", {}, book.title),
-      h("span", {}, [book.creator, book.year, book.genre].filter(Boolean).join(" · "))),
+      h("strong", {}, item.title),
+      h("span", {}, [item.creator, item.year, item.genre, original].filter(Boolean).join(" · "))),
     action);
 }
 
-async function importBook(book, button) {
+async function importExternal(item, button) {
   button.disabled = true;
   button.textContent = "Adicionando…";
   try {
-    const work = await api("/works/import", { method: "POST", body: { source: "openlibrary", external_id: book.external_id } });
-    book.in_catalog_id = work.id;
-    button.replaceWith(resultItem(book).lastChild);
+    const work = await api("/works/import", { method: "POST", body: { source: item.source, external_id: item.external_id } });
+    item.in_catalog_id = work.id;
+    button.replaceWith(resultItem(item).lastChild);
     toast(`“${work.title}” adicionado ao catálogo.`);
     refresh();
   } catch (err) {
@@ -742,12 +807,12 @@ function bindDialogs() {
     tab.addEventListener("click", () => { setAuthMode(tab.dataset.mode); showFormError("#auth-error", ""); });
   }
   for (const tab of document.querySelectorAll("#add-tabs .tab")) {
-    tab.addEventListener("click", () => showPane(tab.dataset.pane));
+    tab.addEventListener("click", () => showPane(tab.dataset.pane, tab.dataset.source));
   }
   $("#e-kind").addEventListener("change", (e) => setFormKind(e.target.value));
   $("#auth-form").addEventListener("submit", submitAuth);
   $("#edit-form").addEventListener("submit", submitEditor);
-  $("#ol-form").addEventListener("submit", searchOpenLibrary);
+  $("#ol-form").addEventListener("submit", searchExternal);
   $("#add-work").addEventListener("click", () => openAdd());
 }
 
@@ -756,7 +821,7 @@ async function init() {
   bindCatalogFilters();
   window.addEventListener("hashchange", refresh);
   try {
-    state.user = (await api("/auth/me")).user;
+    [state.user, state.config] = await Promise.all([api("/auth/me").then((d) => d.user), api("/config")]);
   } catch {
     state.user = null;
   }

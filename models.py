@@ -28,7 +28,8 @@ class Work(db.Model):
     genre = db.Column(db.String(50), nullable=True)
     synopsis = db.Column(db.Text, nullable=True)
     cover_url = db.Column(db.String(500), nullable=True)
-    pages = db.Column(db.Integer, nullable=True)  # só livros
+    backdrop_url = db.Column(db.String(500), nullable=True)  # imagem larga (destaque da tela inicial)
+    pages =db.Column(db.Integer, nullable=True)  # só livros
     in_theaters = db.Column(db.Boolean, nullable=False, default=False)  # só filmes
     # Origem dos dados quando importado de uma fonte externa (ex.: "openlibrary", "/works/OL45883W")
     source = db.Column(db.String(20), nullable=True)
@@ -45,6 +46,7 @@ class Work(db.Model):
             "genre": self.genre,
             "synopsis": self.synopsis,
             "cover_url": self.cover_url,
+            "backdrop_url": self.backdrop_url,
             "pages": self.pages,
             "in_theaters": bool(self.in_theaters),
             "source": self.source,
@@ -84,7 +86,30 @@ class UserWork(db.Model):
     )
 
 
+class AppState(db.Model):
+    """Valores internos do sistema (ex.: quando 'Em cartaz' foi sincronizado pela última vez)."""
+
+    __tablename__ = "app_state"
+
+    key = db.Column(db.String(50), primary_key=True)
+    value = db.Column(db.String(200), nullable=True)
+
+    @staticmethod
+    def get(key):
+        row = db.session.get(AppState, key)
+        return row.value if row else None
+
+    @staticmethod
+    def set(key, value):
+        row = db.session.get(AppState, key) or AppState(key=key)
+        row.value = value
+        db.session.add(row)
+
+
 # ---------------------------------------------------------------- migração
+
+# Colunas adicionadas em `works` depois da criação da tabela: (nome, DDL do ALTER TABLE)
+_WORK_NEW_COLUMNS = (("backdrop_url", "VARCHAR(500)"),)
 
 def _table_columns(name):
     inspector = db.inspect(db.engine)
@@ -101,6 +126,12 @@ def upgrade_schema():
     renomeadas para `legacy_movies`/`legacy_user_movies` (não são apagadas).
     """
     db.create_all()
+
+    work_cols = _table_columns("works")
+    with db.engine.begin() as conn:
+        for name, ddl in _WORK_NEW_COLUMNS:
+            if name not in work_cols:
+                conn.exec_driver_sql(f"ALTER TABLE works ADD COLUMN {name} {ddl}")
 
     movie_cols = _table_columns("movies")
     if movie_cols is None:

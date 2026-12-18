@@ -2,7 +2,7 @@
 
 Catálogo de **filmes e livros** com contas de usuário. Cada pessoa monta sua lista (*Quero ver / Assistindo / Assistido* para filmes, *Quero ler / Lendo / Lido* para livros) e dá notas de 1 a 10. A tela inicial mostra filmes em cartaz, lançamentos, livros e os mais bem avaliados. Um seletor no topo alterna entre *Tudo*, *Filmes* e *Livros*.
 
-Os livros são buscados e importados do [Open Library](https://openlibrary.org), com capa, autor, ano, páginas e sinopse. Por enquanto os filmes são cadastrados manualmente; a integração com o TMDB vem depois.
+Os filmes vêm do [TMDB](https://www.themoviedb.org), com título e sinopse em português, pôster, imagem de fundo e direção. A prateleira **Em cartaz** mostra os filmes em exibição nos cinemas do Brasil e se atualiza sozinha a cada 12 horas. Os livros vêm do [Open Library](https://openlibrary.org), com capa, autor, ano, páginas e sinopse. Também dá para cadastrar qualquer obra manualmente.
 
 Backend em Flask + SQLite; interface em HTML/CSS/JS puro servida em `/`.
 
@@ -12,11 +12,27 @@ Backend em Flask + SQLite; interface em HTML/CSS/JS puro servida em `/`.
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-flask --app app seed      # opcional: adiciona filmes de exemplo à vitrine
 python app.py
 ```
 
-Acesse http://127.0.0.1:5000/, crie uma conta e use **+ Adicionar → Buscar livro** no Catálogo.
+Acesse http://127.0.0.1:5000/, crie uma conta e use **+ Adicionar** no Catálogo para buscar filmes e livros.
+
+### Token do TMDB
+
+Os filmes precisam de um token de leitura gratuito do TMDB. Crie uma conta em themoviedb.org, vá em *Configurações → API* e copie o **Token de leitura da API**. Depois crie um arquivo `.env` na pasta do projeto com esta linha:
+
+```
+TMDB_READ_TOKEN=seu_token_aqui
+```
+
+O `.env` não vai para o git. Sem o token o site funciona, mas sem busca de filmes e sem "Em cartaz" automático.
+
+Comandos úteis:
+
+```powershell
+flask --app app sync-cinemas   # atualiza "Em cartaz" agora
+flask --app app seed           # opcional: filmes de exemplo, para usar sem o TMDB
+```
 
 O banco fica em `instance/bookmovie.db`. A chave das sessões de login é gerada em `instance/secret_key` na primeira execução. Para definir outra, use a variável de ambiente `BOOKMOVIE_SECRET_KEY`. A pasta `instance/` não vai para o git.
 
@@ -28,16 +44,17 @@ A lista de filmes de exemplo em `seed.py` é estática: confira as datas e o que
 
 - `app.py`: rotas, validação e autenticação
 - `models.py`: tabelas (`works`, `users`, `user_works`) e migração automática
+- `tmdb.py`: busca e importação de filmes e "Em cartaz" do TMDB
 - `openlibrary.py`: busca e importação de livros do Open Library
 - `seed.py`: filmes de exemplo
 - `templates/index.html`, `static/`: interface
-- `tests/`: testes (o Open Library é simulado, sem acesso à internet)
+- `tests/`: testes (TMDB e Open Library são simulados; os testes nunca acessam a internet)
 
 ## API
 
 Erros seguem o formato `{"error": ..., "message": ...}`. Rotas marcadas com 🔒 exigem login (cookie de sessão).
 
-Uma **obra** tem: `kind` (`movie` ou `book`), `title`, `creator` (direção ou autoria), `year`, `genre`, `synopsis`, `cover_url`, `pages` (só livros) e `in_theaters` (só filmes). Também traz `avg_rating` e `ratings_count` (notas de todos os usuários) e `my_status` e `my_rating` (do usuário logado). Os status são `want`, `in_progress` e `done`.
+Uma **obra** tem: `kind` (`movie` ou `book`), `title`, `creator` (direção ou autoria), `year`, `genre`, `synopsis`, `cover_url`, `backdrop_url`, `pages` (só livros) e `in_theaters` (só filmes). Também traz `avg_rating` e `ratings_count` (notas de todos os usuários) e `my_status` e `my_rating` (do usuário logado). Os status são `want`, `in_progress` e `done`.
 
 ### Conta
 | Método | Rota | Descrição |
@@ -57,11 +74,14 @@ Uma **obra** tem: `kind` (`movie` ou `book`), `title`, `creator` (direção ou a
 | PUT 🔒 / PATCH 🔒 | `/works/<id>` | Substitui / atualiza parcialmente |
 | DELETE 🔒 | `/works/<id>` | Remove (apaga também as notas e listas dessa obra) |
 
-### Open Library
+### Fontes externas (TMDB e Open Library)
 | Método | Rota | Descrição |
 |---|---|---|
-| GET | `/external/books/search?q=` | Busca livros no Open Library. Cada resultado traz `in_catalog_id` se já estiver no catálogo |
-| POST 🔒 | `/works/import` | Importa um livro: `{"source": "openlibrary", "external_id": "/works/OL…W"}`. Se já existir, devolve o existente |
+| GET | `/config` | `tmdb_enabled` e quando "Em cartaz" foi atualizado pela última vez |
+| GET | `/external/movies/search?q=` | Busca filmes no TMDB. Cada resultado traz `in_catalog_id` se já estiver no catálogo |
+| GET | `/external/books/search?q=` | Busca livros no Open Library (mesmo formato) |
+| POST 🔒 | `/works/import` | Importa: `{"source": "tmdb", "external_id": "693134"}` ou `{"source": "openlibrary", "external_id": "/works/OL…W"}`. Se já existir, devolve o existente. Um filme cadastrado à mão com mesmo ano e mesmo título ou diretor é completado em vez de duplicado |
+| POST | `/tmdb/sync-now-playing` | Atualiza "Em cartaz" se a última atualização tiver mais de 12 h. Com `{"force": true}` 🔒, atualiza na hora |
 
 ### Minha lista
 | Método | Rota | Descrição |
@@ -77,11 +97,6 @@ pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-## Publicar no GitHub
+## Créditos
 
-Crie um repositório vazio no GitHub (sem README nem .gitignore) e rode:
-
-```powershell
-git remote add origin https://github.com/SEU-USUARIO/SEU-REPOSITORIO.git
-git push -u origin main
-```
+Dados de filmes: [TMDB](https://www.themoviedb.org). Este produto usa a API do TMDB, mas não é endossado nem certificado pelo TMDB. Dados de livros: [Open Library](https://openlibrary.org).

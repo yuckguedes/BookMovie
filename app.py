@@ -1,7 +1,8 @@
 import os
 import re
 import secrets
-from datetime import date, timedelta
+import threading
+from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 
 from flask import Flask, abort, jsonify, render_template, request, session
@@ -10,8 +11,12 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import openlibrary
-from models import ALLOWED_STATUS, KINDS, User, UserWork, Work, db, upgrade_schema
+import tmdb
+from models import ALLOWED_STATUS, KINDS, AppState, User, UserWork, Work, db, upgrade_schema
 from seed import seed_works
+
+NOW_PLAYING_MAX_AGE = timedelta(hours=12)
+_sync_lock = threading.Lock()
 
 SORT_KEYS = ("title", "creator", "year", "rating", "genre", "id")
 MAX_PER_PAGE = 100
@@ -82,16 +87,18 @@ def validate_work_payload(data, partial=False):
                 bad_request("'pages' deve ser um número inteiro entre 1 e 20000.")
         clean["pages"] = pages
 
-    if "cover_url" in data:
-        value = data["cover_url"]
+    for field in ("cover_url", "backdrop_url"):
+        if field not in data:
+            continue
+        value = data[field]
         if value is not None and not isinstance(value, str):
-            bad_request("'cover_url' deve ser um texto.")
+            bad_request(f"'{field}' deve ser um texto.")
         value = (value or "").strip()
         if value and not value.startswith(("http://", "https://")):
-            bad_request("'cover_url' deve começar com http:// ou https://.")
+            bad_request(f"'{field}' deve começar com http:// ou https://.")
         if len(value) > 500:
-            bad_request("'cover_url' deve ter no máximo 500 caracteres.")
-        clean["cover_url"] = value or None
+            bad_request(f"'{field}' deve ter no máximo 500 caracteres.")
+        clean[field] = value or None
 
     if "in_theaters" in data:
         if not isinstance(data["in_theaters"], bool):
@@ -240,8 +247,25 @@ def load_secret_key(app):
         return f.read().strip()
 
 
+def load_env_file(path):
+    """Lê um arquivo .env simples (CHAVE=valor por linha) sem sobrescrever variáveis já definidas."""
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8-sig") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key, value = key.strip(), value.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = value
+
+
 def create_app(config=None):
     app = Flask(__name__)
+    load_env_file(os.path.join(app.root_path, ".env"))
+    app.config["TMDB_READ_TOKEN"] = os.environ.get("TMDB_READ_TOKEN") or None
     app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///bookmovie.db"
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
@@ -266,6 +290,15 @@ def create_app(config=None):
     def seed_command():
         """Adiciona os filmes de exemplo ao catálogo."""
         print(f"{seed_works()} obra(s) adicionada(s).")
+
+    @app.cli.command("sync-cinemas")
+    def sync_cinemas_command():
+        """Atualiza os filmes em cartaz no Brasil a partir do TMDB."""
+        result = sync_now_playing(force=True)
+        if result.get("reason") == "tmdb_disabled":
+            print("TMDB não configurado: coloque TMDB_READ_TOKEN no arquivo .env.")
+        else:
+            print(f"{result['count']} filme(s) em cartaz, {result['added']} novo(s) no catálogo.")
 
     return app
 
@@ -390,7 +423,7 @@ def register_catalog_routes(app):
     def replace_work(work_id):
         work = get_work_or_404(work_id)
         clean = validate_work_payload(get_json_body())
-        for field in ("year", "genre", "synopsis", "cover_url", "pages"):
+        for field in ("year", "genre", "synopsis", "cover_url", "backdrop_url", "pages"):
             clean.setdefault(field, None)
         clean.setdefault("in_theaters", False)
         for key, value in clean.items():
@@ -419,6 +452,108 @@ def register_catalog_routes(app):
         return jsonify({"message": f"Obra #{work_id} excluída com sucesso."}), 200
 
 
+# ---------------------------------------------------------------- fontes externas
+
+EXTERNAL_DOWN = {
+    "openlibrary": "Não foi possível consultar o Open Library agora. Tente de novo.",
+    "tmdb": "Não foi possível consultar o TMDB agora. Tente de novo.",
+}
+TMDB_ID_RE = re.compile(r"^\d{1,10}$")
+
+
+def find_matching_manual_movie(movie):
+    """Filme cadastrado à mão (ou pelo seed) que é o mesmo do TMDB: mesmo ano e
+    mesmo título ou mesmo diretor. Assim o TMDB completa o cadastro em vez de duplicar."""
+    if movie.get("year") is None:
+        return None
+    candidates = db.session.execute(
+        db.select(Work).where(Work.kind == "movie", Work.source.is_(None), Work.year == movie["year"])
+    ).scalars()
+    titles = {t.casefold() for t in (movie.get("title"), movie.get("original_title")) if t}
+    first_director = movie["creator"].split(" e ")[0].casefold()
+    for work in candidates:
+        if work.title.casefold() in titles or first_director in work.creator.casefold():
+            return work
+    return None
+
+
+def fetch_external(source, external_id):
+    """Busca os dados completos na fonte. Retorna None se não existir; aborta com 502 se a fonte falhar."""
+    try:
+        if source == "openlibrary":
+            return openlibrary.get_book(external_id)
+        return tmdb.get_movie(external_id)
+    except (openlibrary.OpenLibraryError, tmdb.TMDBError):
+        abort(502, description=EXTERNAL_DOWN[source])
+
+
+def import_external(source, external_id):
+    """Importa (ou reaproveita) uma obra de fonte externa. Retorna (work, criada?). Não faz commit."""
+    existing = db.session.execute(
+        db.select(Work).where(Work.source == source, Work.external_id == external_id)
+    ).scalar_one_or_none()
+    if existing is not None:
+        return existing, False
+
+    data = fetch_external(source, external_id)
+    if data is None:
+        abort(404, description="Obra não encontrada na fonte externa.")
+
+    clean = validate_work_payload(data)
+    work = find_matching_manual_movie(data) if source == "tmdb" else None
+    created = work is None
+    if created:
+        work = Work(**clean)
+        db.session.add(work)
+    else:
+        for key, value in clean.items():
+            if key != "in_theaters":
+                setattr(work, key, value)
+    work.source, work.external_id = source, external_id
+    apply_kind_rules(work)
+    db.session.flush()
+    return work, created
+
+
+def sync_now_playing(force=False):
+    """Marca como 'em cartaz' os filmes em exibição no Brasil segundo o TMDB.
+
+    Importa os que ainda não estão no catálogo e desmarca os que saíram de cartaz.
+    Sem force, só roda se a última sincronia tiver mais de NOW_PLAYING_MAX_AGE.
+    """
+    if not tmdb.is_configured():
+        return {"updated": False, "reason": "tmdb_disabled"}
+    with _sync_lock:
+        last = AppState.get("now_playing_synced_at")
+        if not force and last:
+            if datetime.now(timezone.utc) - datetime.fromisoformat(last) < NOW_PLAYING_MAX_AGE:
+                return {"updated": False, "reason": "fresh", "synced_at": last}
+        try:
+            ids = tmdb.now_playing(pages=1)
+        except tmdb.TMDBError:
+            abort(502, description=EXTERNAL_DOWN["tmdb"])
+
+        playing, added = [], 0
+        for external_id in ids:
+            try:
+                work, created = import_external("tmdb", external_id)
+            except HTTPException:
+                continue  # um filme com problema não impede os outros
+            playing.append(work.id)
+            added += created
+        if not playing:
+            db.session.rollback()
+            abort(502, description=EXTERNAL_DOWN["tmdb"])
+
+        db.session.execute(
+            db.update(Work).where(Work.kind == "movie").values(in_theaters=Work.id.in_(playing))
+        )
+        now = datetime.now(timezone.utc).isoformat()
+        AppState.set("now_playing_synced_at", now)
+        db.session.commit()
+        return {"updated": True, "count": len(playing), "added": added, "synced_at": now}
+
+
 def register_external_routes(app):
     def catalog_ids(source, external_ids):
         if not external_ids:
@@ -430,16 +565,43 @@ def register_external_routes(app):
         ).all()
         return dict(rows)
 
-    @app.get("/external/books/search")
-    def search_external_books():
+    def search_query():
         q = (request.args.get("q") or "").strip()
         if len(q) < 2:
             bad_request("Digite pelo menos 2 caracteres para buscar.")
+        return q[:200]
+
+    @app.get("/config")
+    def public_config():
+        return jsonify(
+            {
+                "tmdb_enabled": tmdb.is_configured(),
+                "now_playing_synced_at": AppState.get("now_playing_synced_at"),
+            }
+        ), 200
+
+    @app.get("/external/books/search")
+    def search_external_books():
+        q = search_query()
         try:
-            results = openlibrary.search_books(q[:200])
+            results = openlibrary.search_books(q)
         except openlibrary.OpenLibraryError:
-            abort(502, description="Não foi possível consultar o Open Library agora. Tente de novo.")
+            abort(502, description=EXTERNAL_DOWN["openlibrary"])
         existing = catalog_ids("openlibrary", [r["external_id"] for r in results])
+        for r in results:
+            r["in_catalog_id"] = existing.get(r["external_id"])
+        return jsonify({"results": results}), 200
+
+    @app.get("/external/movies/search")
+    def search_external_movies():
+        q = search_query()
+        if not tmdb.is_configured():
+            abort(503, description="A busca de filmes precisa do token do TMDB no arquivo .env.")
+        try:
+            results = tmdb.search_movies(q)
+        except tmdb.TMDBError:
+            abort(502, description=EXTERNAL_DOWN["tmdb"])
+        existing = catalog_ids("tmdb", [r["external_id"] for r in results])
         for r in results:
             r["in_catalog_id"] = existing.get(r["external_id"])
         return jsonify({"results": results}), 200
@@ -450,28 +612,25 @@ def register_external_routes(app):
         data = get_json_body()
         source = data.get("source") if isinstance(data, dict) else None
         external_id = data.get("external_id") if isinstance(data, dict) else None
-        if source != "openlibrary" or not isinstance(external_id, str):
-            bad_request("Informe source='openlibrary' e o 'external_id' da obra (ex.: /works/OL45883W).")
+        if source not in ("openlibrary", "tmdb") or not isinstance(external_id, str):
+            bad_request("Informe 'source' (openlibrary ou tmdb) e o 'external_id' da obra.")
+        if source == "tmdb":
+            if not tmdb.is_configured():
+                abort(503, description="A importação de filmes precisa do token do TMDB no arquivo .env.")
+            if not TMDB_ID_RE.match(external_id):
+                abort(404, description="Obra não encontrada na fonte externa.")
 
-        existing = db.session.execute(
-            db.select(Work.id).where(Work.source == source, Work.external_id == external_id)
-        ).scalar_one_or_none()
-        if existing is not None:
-            return jsonify(row_to_dict(work_or_404(existing, current_user()))), 200
-
-        try:
-            book = openlibrary.get_book(external_id)
-        except openlibrary.OpenLibraryError:
-            abort(502, description="Não foi possível consultar o Open Library agora. Tente de novo.")
-        if book is None:
-            abort(404, description="Livro não encontrado no Open Library.")
-
-        work = Work(**validate_work_payload(book))
-        work.source, work.external_id = source, external_id
-        apply_kind_rules(work)
-        db.session.add(work)
+        work, created = import_external(source, external_id)
         db.session.commit()
-        return jsonify(row_to_dict(work_or_404(work.id, current_user()))), 201
+        return jsonify(row_to_dict(work_or_404(work.id, current_user()))), 201 if created else 200
+
+    @app.post("/tmdb/sync-now-playing")
+    def sync_now_playing_route():
+        data = request.get_json(silent=True) or {}
+        force = isinstance(data, dict) and data.get("force") is True
+        if force and current_user() is None:
+            abort(401, description="Entre na sua conta para forçar a atualização.")
+        return jsonify(sync_now_playing(force=force)), 200
 
 
 def register_auth_routes(app):

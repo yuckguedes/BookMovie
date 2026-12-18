@@ -6,7 +6,21 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import openlibrary  # noqa: E402
+import tmdb  # noqa: E402
 from app import create_app, db  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """Nenhum teste acessa a internet: cada teste que precisa de uma fonte externa a simula."""
+
+    def blocked(*args, **kwargs):
+        raise AssertionError("Teste tentou acessar a rede; simule a resposta com monkeypatch.")
+
+    monkeypatch.setattr(openlibrary, "fetch_json", blocked)
+    monkeypatch.setattr(tmdb, "fetch_json", blocked)
+    tmdb._genre_cache.clear()
 
 
 @pytest.fixture
@@ -15,6 +29,7 @@ def app():
         {
             "TESTING": True,
             "SECRET_KEY": "test",
+            "TMDB_READ_TOKEN": "token-de-teste",
             "SQLALCHEMY_DATABASE_URI": "sqlite://",
             "SQLALCHEMY_ENGINE_OPTIONS": {
                 "connect_args": {"check_same_thread": False},
