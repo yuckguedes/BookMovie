@@ -87,6 +87,16 @@ docker compose up --build
 
 Sobe o site em http://localhost:8000/ com gunicorn. O banco fica no volume `bookmovie-data` e as migrações rodam a cada início. O token do TMDB é lido do `.env`.
 
+#### No Render
+
+O `render.yaml` descreve o serviço (Docker, plano grátis, verificação em `/api/health`, HTTPS e chave de sessão gerada pelo Render):
+
+1. Em [render.com](https://render.com), entre com a conta do GitHub e libere o acesso a este repositório.
+2. **New → Blueprint**, escolha o repositório e confirme.
+3. Quando pedir, cole o `TMDB_READ_TOKEN` no campo do próprio Render.
+
+Cada envio para o `main` publica de novo. No plano grátis o serviço "dorme" depois de 15 minutos sem visitas (a primeira visita seguinte demora uns 30 segundos) e o disco não é permanente: o banco SQLite recomeça a cada reinício. Os filmes e livros voltam sozinhos pelo TMDB e pelo Open Library, mas as contas e listas se perdem. Para guardá-las, aponte `BOOKMOVIE_SQLALCHEMY_DATABASE_URI` para um banco permanente.
+
 #### Sem Docker
 
 Use um servidor WSGI com o `wsgi.py`. No Windows, por exemplo:

@@ -1,0 +1,24 @@
+# Configuração do Render (Blueprint): no painel do Render, New → Blueprint → escolha este repositório.
+# O Render constrói o Dockerfile, publica a cada envio para o main e confere /api/health.
+services:
+  - type: web
+    name: bookmovie
+    runtime: docker
+    plan: free
+    region: ohio
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      # Preenchido no painel do Render (nunca no código)
+      - key: TMDB_READ_TOKEN
+        sync: false
+      # Gerada pelo Render uma vez e mantida entre publicações (as sessões continuam valendo)
+      - key: BOOKMOVIE_SECRET_KEY
+        generateValue: true
+      # O Render serve tudo em HTTPS, por trás de um proxy
+      - key: BOOKMOVIE_SESSION_COOKIE_SECURE
+        value: "true"
+      - key: BOOKMOVIE_TRUSTED_PROXIES
+        value: "1"

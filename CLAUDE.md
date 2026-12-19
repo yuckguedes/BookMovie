@@ -64,6 +64,7 @@ docs/screenshots/  imagens do README (tiradas com dados de uma conta de demonstr
 wsgi.py            entrada para servidor de produção (carrega .env)
 Dockerfile         python:3.13-slim + gunicorn (1 worker, 8 threads); roda `flask db upgrade` ao iniciar
 .github/workflows/ testes.yml: ruff + pytest + build e /api/health da imagem Docker
+render.yaml        Blueprint do Render (Docker, plano grátis, região ohio); disco efêmero = SQLite zera ao reiniciar
 ```
 
 ### Camadas (respeitar)
