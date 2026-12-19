@@ -12,7 +12,7 @@ Os filmes vêm do [TMDB](https://www.themoviedb.org), com título e sinopse em p
 
 Feito com Flask (fábrica de aplicação, blueprints, Flask-SQLAlchemy e Flask-Migrate) e SQLite. A interface é HTML, CSS e JavaScript puro em módulos, sem etapa de build.
 
-<!-- Quando o site estiver publicado: **[Ver o site no ar](https://...)** -->
+**[Ver o site no ar →](https://bookmovie-zzu3.onrender.com)** (hospedado no plano grátis do Render: a primeira visita depois de um tempo parado leva uns 30 segundos)
 
 ![Tela inicial com destaque rotativo e filmes em cartaz](docs/screenshots/inicio.jpg)
 
