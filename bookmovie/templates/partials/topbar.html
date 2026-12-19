@@ -1,7 +1,7 @@
 {% set nav_items = [("home", "pages.home", "Início"), ("catalog", "pages.catalog", "Catálogo"), ("list", "pages.my_list", "Minha lista")] %}
 <header class="topbar">
   <a class="logo" href="{{ url_for('pages.home') }}" aria-label="BookMovie, página inicial">
-    <span class="logo-icons" aria-hidden="true">📖🎬</span> <span class="logo-book">Book</span>Movie
+    <span class="logo-book">Book</span>Movie
   </a>
   <nav class="nav" aria-label="Principal">
     {% for key, endpoint, label in nav_items %}

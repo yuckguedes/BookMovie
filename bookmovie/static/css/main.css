@@ -503,7 +503,7 @@ textarea { resize: vertical; }
   /* topo em 3 linhas: logo + tipo + conta · menu · busca */
   .topbar { gap: .6rem; }
   .logo { font-size: 1.2rem; }
-  .logo-icons, .user-name { display: none; }
+  .user-name { display: none; }
   .kind-switch { order: 2; margin-left: auto; }
   .kind-switch button { padding: .35rem .6rem; }
   .kind-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
