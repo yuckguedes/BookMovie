@@ -218,3 +218,7 @@ A configuração do pytest e do ruff fica em `pyproject.toml`. O GitHub Actions 
 ## Créditos
 
 Dados de filmes: [TMDB](https://www.themoviedb.org). Este produto usa a API do TMDB, mas não é endossado nem certificado pelo TMDB. Dados de livros: [Open Library](https://openlibrary.org).
+
+## Licença
+
+[MIT](LICENSE): você pode usar, copiar e modificar o código, mantendo o aviso de copyright.
