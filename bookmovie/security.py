@@ -42,4 +42,6 @@ def init_app(app):
         headers.setdefault("X-Content-Type-Options", "nosniff")
         headers.setdefault("X-Frame-Options", "DENY")
         headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if request.is_secure:  # em HTTPS, o navegador passa a recusar a versão sem criptografia
+            headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         return response

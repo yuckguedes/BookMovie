@@ -17,6 +17,19 @@ class Config:
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
     PERMANENT_SESSION_LIFETIME = timedelta(days=30)
+    # Em produção com HTTPS: BOOKMOVIE_SESSION_COOKIE_SECURE=true (o cookie só viaja criptografado)
+    SESSION_COOKIE_SECURE = False
+
+    MAX_CONTENT_LENGTH = 1024 * 1024  # corpo das requisições: até 1 MB
+
+    # Quantos proxies confiáveis ficam na frente do app (ex.: 1 atrás do proxy da hospedagem).
+    # Com 0, os cabeçalhos X-Forwarded-* são ignorados (ninguém consegue falsificar o IP).
+    TRUSTED_PROXIES = 0
+
+    # Limites de tentativas: (quantidade, janela em segundos)
+    LOGIN_RATE_LIMIT = (5, 15 * 60)  # senhas erradas por IP + usuário
+    LOGIN_IP_RATE_LIMIT = (20, 15 * 60)  # senhas erradas por IP, somando todos os usuários
+    REGISTER_RATE_LIMIT = (10, 60 * 60)  # contas novas por IP
 
     # Listas automáticas: intervalo mínimo entre duas atualizações
     NOW_PLAYING_MAX_AGE = timedelta(hours=12)  # "Em cartaz" e "Em breve" (TMDB)

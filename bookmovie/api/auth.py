@@ -1,6 +1,6 @@
 """Contas: /api/auth/register, /login, /logout e /me."""
 
-from flask import Blueprint, abort
+from flask import Blueprint, request
 
 from ..auth import current_user, login_user, logout_user
 from ..errors import ValidationError
@@ -21,16 +21,14 @@ def _credentials():
 
 @bp.post("/register")
 def register():
-    user = accounts.register_user(*_credentials())
+    user = accounts.register_user(*_credentials(), client_ip=request.remote_addr)
     login_user(user)
     return {"user": user.to_dict()}, 201
 
 
 @bp.post("/login")
 def login():
-    user = accounts.authenticate(*_credentials())
-    if user is None:
-        abort(401, description="Usuário ou senha inválidos.")
+    user = accounts.login(*_credentials(), client_ip=request.remote_addr)
     login_user(user)
     return {"user": user.to_dict()}
 

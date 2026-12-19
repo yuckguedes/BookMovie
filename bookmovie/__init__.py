@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 from flask import Flask
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from . import cli, errors, pages, security
 from .api import bp as api_bp
@@ -33,6 +34,9 @@ def create_app(test_config=None):
     if not app.config.get("SECRET_KEY"):
         app.config["SECRET_KEY"] = load_secret_key(app.instance_path)
     app.json.ensure_ascii = False  # acentos legíveis nas respostas JSON
+    proxies = int(app.config.get("TRUSTED_PROXIES") or 0)
+    if proxies:  # IP real do visitante e HTTPS vêm dos cabeçalhos do proxy da hospedagem
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=proxies, x_proto=proxies, x_host=proxies)
 
     db.init_app(app)
     migrate.init_app(app, db, directory=str(MIGRATIONS_DIR))

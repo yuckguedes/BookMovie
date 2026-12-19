@@ -30,6 +30,7 @@ Ambiente virtual em `.venv` (Windows). Rode a partir da raiz do projeto:
 .venv\Scripts\python -m pytest          # testes (todos devem passar)
 .venv\Scripts\ruff check .              # lint
 .venv\Scripts\ruff format .             # formatação (linha de até 120 caracteres)
+docker compose up --build               # imagem de produção em http://localhost:8000/ (gunicorn)
 .venv\Scripts\flask sync-cinemas        # atualiza "Em cartaz"/"Em breve" (TMDB)
 .venv\Scripts\flask sync-books          # atualiza "Livros em alta" (Open Library)
 ```
@@ -51,14 +52,18 @@ bookmovie/
                    JSON {error, message} em /api, página HTML no resto
   cli.py           comandos sync-cinemas e sync-books
   pages.py         páginas: /, /catalogo, /minha-lista, /obra/<id> (todas renderizam app.html)
-  api/             blueprint "api" (/api) com auth, works, me, sources; helpers.py lê corpo/args
-  services/        regras de negócio (validation, queries, works, entries, accounts, external, sync)
+  api/             blueprint "api" (/api) com auth, works, me, sources, health; helpers.py lê corpo/args
+  services/        regras de negócio (validation, queries, works, entries, accounts, external, sync,
+                   ratelimit = limite de tentativas em memória, health)
   integrations/    http.py (get_json com nova tentativa), cache.py (TTLCache), tmdb.py, openlibrary.py
   templates/       base.html, app.html, partials/ (topbar, footer, dialogs), errors/error.html
   static/          css/main.css, img/favicon.svg, js/
 migrations/        Alembic; versions/ com as migrações
 tests/             pytest
+docs/screenshots/  imagens do README (tiradas com dados de uma conta de demonstração, apagada depois)
 wsgi.py            entrada para servidor de produção (carrega .env)
+Dockerfile         python:3.13-slim + gunicorn (1 worker, 8 threads); roda `flask db upgrade` ao iniciar
+.github/workflows/ testes.yml: ruff + pytest + build e /api/health da imagem Docker
 ```
 
 ### Camadas (respeitar)
@@ -131,6 +136,10 @@ Regras importantes:
 - O token do TMDB fica **só** em `.env` (`TMDB_READ_TOKEN=...`), que está no `.gitignore`.
   Nunca leia, imprima, copie ou commite esse valor. `instance/` (banco e `secret_key`) também nunca vai para o git.
 - Conta/dados de teste criados durante verificações no navegador devem ser apagados depois.
+- Produção: `BOOKMOVIE_SECRET_KEY`, `BOOKMOVIE_SESSION_COOKIE_SECURE=true` e `BOOKMOVIE_TRUSTED_PROXIES=1`
+  atrás do proxy da hospedagem (com 0, X-Forwarded-* é ignorado). O limite de login fica na memória:
+  mantenha **um** processo (várias threads) ou troque por Redis.
+- `.dockerignore` deixa `.env`, `instance/`, `.venv`, `tests/` e `docs/` fora da imagem.
 
 ## APIs externas
 

@@ -12,3 +12,6 @@ python-dotenv==1.2.4
 SQLAlchemy==2.1.8
 typing_extensions==4.16.0
 Werkzeug==3.1.9
+
+# Servidor de produção (Linux/Docker; no Windows use waitress)
+gunicorn==27.0.1; sys_platform != "win32"

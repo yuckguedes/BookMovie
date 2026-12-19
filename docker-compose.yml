@@ -1,0 +1,15 @@
+# Sobe o BookMovie em http://localhost:8000 com: docker compose up --build
+# O token do TMDB vem do arquivo .env (TMDB_READ_TOKEN=...), se existir.
+services:
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      TMDB_READ_TOKEN: ${TMDB_READ_TOKEN:-}
+    volumes:
+      - bookmovie-data:/app/instance
+    restart: unless-stopped
+
+volumes:
+  bookmovie-data:

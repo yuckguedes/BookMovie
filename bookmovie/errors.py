@@ -61,7 +61,12 @@ def init_app(app):
     @app.errorhandler(HTTPException)
     def handle_http_error(err):
         if wants_json():
-            return jsonify(error=err.name, message=_message(err)), err.code
+            response = jsonify(error=err.name, message=_message(err))
+            response.status_code = err.code
+            for name, value in err.get_headers():  # ex.: Retry-After (429), Allow (405)
+                if name.lower() != "content-type":
+                    response.headers[name] = value
+            return response
         return _error_page(err)
 
     @app.errorhandler(Exception)

@@ -1,10 +1,33 @@
 # BookMovie
 
+[![Testes](https://github.com/yuckguedes/BookMovie/actions/workflows/testes.yml/badge.svg)](https://github.com/yuckguedes/BookMovie/actions/workflows/testes.yml)
+![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
+![Flask 3.1](https://img.shields.io/badge/Flask-3.1-000000?logo=flask)
+![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-pronto-2496ED?logo=docker&logoColor=white)
+
 Catálogo de **filmes e livros** com contas de usuário. Cada pessoa monta sua lista (*Quero ver / Assistindo / Assistido* para filmes, *Quero ler / Lendo / Lido* para livros) e dá notas de 1 a 10. A tela inicial mostra um destaque rotativo, os filmes em cartaz e as próximas estreias nos cinemas do Brasil, os livros em alta da semana, lançamentos e os mais bem avaliados. Um seletor no topo alterna entre *Tudo*, *Filmes* e *Livros*.
 
 Os filmes vêm do [TMDB](https://www.themoviedb.org), com título e sinopse em português, pôster, imagem de fundo, direção, duração, elenco e trailer. Os livros vêm do [Open Library](https://openlibrary.org), com capa, autoria, ano, páginas e sinopse. Também dá para cadastrar qualquer obra manualmente.
 
 Feito com Flask (fábrica de aplicação, blueprints, Flask-SQLAlchemy e Flask-Migrate) e SQLite. A interface é HTML, CSS e JavaScript puro em módulos, sem etapa de build.
+
+<!-- Quando o site estiver publicado: **[Ver o site no ar](https://...)** -->
+
+![Tela inicial com destaque rotativo e filmes em cartaz](docs/screenshots/inicio.jpg)
+
+| Página de uma obra | Minha lista | No celular |
+|---|---|---|
+| ![Página do filme com nota e status](docs/screenshots/obra.jpg) | ![Minha lista com estatísticas](docs/screenshots/minha-lista.jpg) | ![Página do filme no celular](docs/screenshots/celular.jpg) |
+
+## Destaques técnicos
+
+- **Arquitetura em camadas:** rotas finas (`pages.py`, `api/`) → regras em `services/` → banco (`models.py`) e APIs externas (`integrations/`).
+- **Integrações resilientes:** TMDB e Open Library com nova tentativa, cache em memória e tempo de espera; listas "Em cartaz", "Em breve" e "Livros em alta" atualizadas sozinhas.
+- **Segurança:** senhas com hash, Content-Security-Policy sem `unsafe-inline`, bloqueio de envios vindos de outros sites, limite de tentativas de login (429 com `Retry-After`), cookies seguros e HSTS em HTTPS.
+- **Qualidade:** mais de 100 testes com pytest (sem acesso à internet), lint e formatação com ruff, e GitHub Actions rodando tudo a cada envio, inclusive a imagem Docker.
+- **Frontend sem build:** JavaScript em módulos ES com roteador próprio (History API), URLs compartilháveis e layout responsivo.
+- **Banco versionado** com Flask-Migrate (Alembic).
 
 ## Como rodar
 
@@ -42,12 +65,38 @@ flask db migrate -m "o que mudou"   # depois de mudar bookmovie/models.py, gera 
 
 ### Configuração e produção
 
-Qualquer configuração do Flask pode vir de uma variável de ambiente com o prefixo `BOOKMOVIE_`, por exemplo `BOOKMOVIE_SECRET_KEY` ou `BOOKMOVIE_SESSION_COOKIE_SECURE=true` (quando o site estiver em HTTPS). Para publicar, use um servidor WSGI com o `wsgi.py`, por exemplo:
+Qualquer configuração do Flask pode vir de uma variável de ambiente com o prefixo `BOOKMOVIE_`. As principais para publicar:
+
+| Variável | Para quê |
+|---|---|
+| `TMDB_READ_TOKEN` | Token de leitura do TMDB (filmes) |
+| `BOOKMOVIE_SECRET_KEY` | Chave das sessões. Sem ela, uma é gerada em `instance/secret_key` |
+| `BOOKMOVIE_SESSION_COOKIE_SECURE=true` | Cookie de login só por HTTPS |
+| `BOOKMOVIE_TRUSTED_PROXIES=1` | Atrás do proxy da hospedagem: usa o IP real do visitante e detecta HTTPS (liga o HSTS) |
+| `BOOKMOVIE_SQLALCHEMY_DATABASE_URI` | Outro banco (padrão: SQLite em `instance/bookmovie.db`) |
+
+O login aceita 5 senhas erradas por usuário e conexão (20 por conexão) a cada 15 minutos; depois responde 429. A contagem fica na memória do processo, por isso o servidor roda com um único processo e várias threads.
+
+`GET /api/health` responde `{"status": "ok"}` quando o app e o banco estão funcionando.
+
+#### Com Docker
+
+```powershell
+docker compose up --build
+```
+
+Sobe o site em http://localhost:8000/ com gunicorn. O banco fica no volume `bookmovie-data` e as migrações rodam a cada início. O token do TMDB é lido do `.env`.
+
+#### Sem Docker
+
+Use um servidor WSGI com o `wsgi.py`. No Windows, por exemplo:
 
 ```powershell
 pip install waitress
 waitress-serve --port 8000 wsgi:app
 ```
+
+No Linux, o `gunicorn` já está no `requirements.txt`.
 
 ## Páginas
 
@@ -80,7 +129,10 @@ bookmovie/
   static/          css/main.css, img/favicon.svg e js/ (core, components, features, views, main.js)
 migrations/        migrações do banco (Flask-Migrate / Alembic)
 tests/             testes (TMDB e Open Library são simulados: os testes nunca acessam a internet)
+docs/screenshots/  imagens do README
 wsgi.py            entrada para servidores de produção
+Dockerfile         imagem de produção (gunicorn); docker-compose.yml sobe com volume para o banco
+.github/workflows/ GitHub Actions: lint, testes e teste da imagem Docker
 ```
 
 As rotas (`pages.py` e `api/`) só leem o pedido e devolvem a resposta. As regras ficam em `services/`, que usa `models.py` e `integrations/`.
@@ -136,7 +188,7 @@ ruff check .
 ruff format .
 ```
 
-A configuração do pytest e do ruff fica em `pyproject.toml`.
+A configuração do pytest e do ruff fica em `pyproject.toml`. O GitHub Actions (`.github/workflows/testes.yml`) roda o lint, os testes e sobe a imagem Docker a cada envio.
 
 ## Créditos
 
