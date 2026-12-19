@@ -7,7 +7,7 @@ import { state } from "../core/state.js";
 import { toast } from "../components/toast.js";
 import { openAuth } from "./auth.js";
 
-/** Atualiza status e/ou nota. Devolve a obra atualizada (ou null se não deu certo). */
+/** Atualiza status, nota e/ou resenha. Devolve a obra atualizada (ou null se não deu certo). */
 export async function setEntry(work, body) {
   if (!state.user) {
     openAuth("login", "Entre para dar sua nota e montar sua lista.");
@@ -15,7 +15,8 @@ export async function setEntry(work, body) {
   }
   try {
     const updated = await api(`/me/works/${work.id}`, { method: "PUT", body });
-    if ("status" in body) toast(`“${updated.title}” em ${KIND[updated.kind].status[updated.my_status]}.`);
+    if ("review" in body) toast(updated.my_review ? "Resenha salva." : "Resenha apagada.");
+    else if ("status" in body) toast(`“${updated.title}” em ${KIND[updated.kind].status[updated.my_status]}.`);
     else if (body.rating != null) toast(`Você deu ${body.rating}/10 para “${updated.title}”.`);
     else toast("Nota removida.");
     emit("entry", updated);

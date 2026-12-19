@@ -101,6 +101,14 @@ def list_works(filters, user, page=None, per_page=None):
     return {"items": [serialize(row) for row in rows], "page": page, "per_page": per_page, "total": total}
 
 
+def works_by_ids(ids):
+    """{id: obra} com a nota média da comunidade (sem dados de quem está logado)."""
+    if not ids:
+        return {}
+    stmt, _, _ = _works_select(None)
+    return {row[0].id: serialize(row) for row in db.session.execute(stmt.where(Work.id.in_(ids)))}
+
+
 def get_work_or_404(work_id):
     work = db.session.get(Work, work_id)
     if work is None:

@@ -11,12 +11,14 @@ import { initEditor } from "./features/editor.js";
 import { renderCatalog } from "./views/catalog.js";
 import { renderHome } from "./views/home.js";
 import { renderList } from "./views/list.js";
+import { renderProfile } from "./views/profile.js";
 import { renderWork } from "./views/work.js";
 
 route("home", /^\/$/, renderHome);
 route("catalog", /^\/catalogo\/?$/, renderCatalog);
 route("list", /^\/minha-lista\/?$/, renderList);
 route("work", /^\/obra\/(?<id>\d+)\/?$/, renderWork);
+route("profile", /^\/perfil\/(?<username>[^/]+)\/?$/, renderProfile);
 
 let currentRoute = null;
 
@@ -81,7 +83,7 @@ on("auth", () => render({ soft: true }));
 on("catalog", () => render({ soft: true }));
 on("entry", () => {
   // A página da obra já se atualiza sozinha; as outras redesenham as listas
-  if (currentRoute !== "work") render({ soft: true });
+  if (currentRoute !== "work" && currentRoute !== "profile") render({ soft: true });
 });
 
 // Endereços antigos (#/catalogo, #/minha-lista) continuam funcionando

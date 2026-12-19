@@ -1,6 +1,6 @@
 /**
- * Página da obra (/obra/<id>): capa, dados, nota da comunidade, minha lista e minha nota,
- * sinopse, trailer, elenco e "Mais de <gênero>".
+ * Página da obra (/obra/<id>): capa, dados, nota da comunidade, minha lista, minha nota e minha resenha,
+ * sinopse, trailer, elenco, resenhas de todos e "Mais de <gênero>".
  */
 
 import { api, query } from "../core/api.js";
@@ -16,6 +16,7 @@ import { openAuth } from "../features/auth.js";
 import { confirmDialog } from "../features/dialogs.js";
 import { openEditor } from "../features/editor.js";
 import { removeEntry, setEntry } from "../features/entries.js";
+import { myReview, reviewsSection } from "../features/reviews.js";
 
 const extrasCache = new Map(); // id da obra -> duração, elenco e trailer (já buscados nesta visita)
 
@@ -39,6 +40,7 @@ export async function renderWork(ctx) {
   app.replaceChildren(page.el);
   page.loadExtras();
   page.loadSimilar();
+  page.reviews.load();
 }
 
 function skeleton() {
@@ -124,6 +126,7 @@ function workPage(initial, ctx) {
   const synopsis = h("section", {});
   const trailer = h("section", { hidden: true }, h("h2", {}, "Trailer"));
   const cast = h("section", { hidden: true }, h("h2", {}, "Elenco"));
+  const reviews = reviewsSection(work, ctx);
   const similar = shelf({
     title: work.genre ? `Mais de ${work.genre}` : `Mais ${k.many.toLowerCase()}`,
     href: similarHref(work),
@@ -154,9 +157,11 @@ function workPage(initial, ctx) {
     const focusKey = document.activeElement?.closest?.("[data-key]")?.dataset.key;
     const updated = await promise;
     if (!updated || !ctx.isCurrent()) return;
+    const reviewChanged = updated.my_review !== work.my_review;
     work = { ...work, ...updated };
     renderCommunity();
     renderPersonal();
+    if (reviewChanged) reviews.reload();
     if (focusKey) personal.querySelector(`[data-key="${focusKey}"]`)?.focus();
   }
 
@@ -173,7 +178,7 @@ function workPage(initial, ctx) {
       onclick: () => apply(setEntry(work, { status: value })),
     }, `${STATUS_ICON[value]} ${k.status[value]}`));
     if (work.my_status) {
-      buttons.push(h("button", { class: "btn small ghost", type: "button", "data-key": "remove", onclick: () => apply(removeEntry(work)) }, "Remover da lista"));
+      buttons.push(h("button", { class: "btn small ghost", type: "button", "data-key": "remove", onclick: removeFromList }, "Remover da lista"));
     }
     const [stars, value] = starRating(work.my_rating, (rating) => apply(setEntry(work, { rating })));
     stars.dataset.key = "stars";
@@ -183,7 +188,20 @@ function workPage(initial, ctx) {
         h("div", { class: "rating-row" }, stars, value,
           work.my_rating != null
             ? h("button", { class: "btn small ghost", type: "button", "data-key": "clear", onclick: () => apply(setEntry(work, { rating: null })) }, "Limpar nota")
-            : null)));
+            : null)),
+      h("div", { class: "personal-review" }, h("div", { class: "section-label" }, "Minha resenha"), myReview(work, apply)));
+  }
+
+  async function removeFromList() {
+    if (work.my_review) {
+      const ok = await confirmDialog({
+        title: "Remover da sua lista?",
+        message: "Sua resenha desta obra também será apagada.",
+        confirmLabel: "Remover",
+      });
+      if (!ok) return;
+    }
+    apply(removeEntry(work));
   }
 
   function renderExtras() {
@@ -293,7 +311,7 @@ function workPage(initial, ctx) {
     h("div", { class: "work-head" },
       cover(work, { badges: false }),
       h("div", { class: "work-info" }, back, tags, h("h1", {}, work.title), meta, community)),
-    h("div", { class: "work-body" }, personal, synopsis, trailer, cast, similar.el, foot));
+    h("div", { class: "work-body" }, personal, synopsis, trailer, cast, reviews.el, similar.el, foot));
 
-  return { el, loadExtras, loadSimilar };
+  return { el, loadExtras, loadSimilar, reviews };
 }

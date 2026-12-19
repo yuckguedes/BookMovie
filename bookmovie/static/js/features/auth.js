@@ -20,6 +20,7 @@ function renderAccount() {
   const menu = h("details", { class: "user-menu" },
     h("summary", { "aria-label": `Conta de ${name}` }, h("span", { class: "avatar", "aria-hidden": "true" }, name[0].toUpperCase()), h("span", { class: "user-name" }, name)),
     h("div", { class: "menu" },
+      h("a", { href: `/perfil/${encodeURIComponent(name)}` }, "Meu perfil"),
       h("a", { href: "/minha-lista" }, "Minha lista"),
       h("button", { type: "button", onclick: logout }, "Sair")));
   menu.addEventListener("click", (ev) => {

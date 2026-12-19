@@ -5,7 +5,7 @@ from flask import Blueprint, abort, jsonify, request
 from ..auth import current_user, login_required
 from ..errors import ValidationError
 from ..models import STATUSES
-from ..services import external, queries
+from ..services import external, profiles, queries
 from ..services import works as works_service
 from .helpers import flag, json_body, kind_arg
 
@@ -59,6 +59,12 @@ def _details(work_id):
 def list_works():
     page, per_page = _pagination()
     return jsonify(queries.list_works(_filters(), current_user(), page, per_page))
+
+
+@bp.get("/<int:work_id>/reviews")
+def reviews(work_id):
+    page, per_page = _pagination()
+    return profiles.work_reviews(queries.get_work_or_404(work_id), page or 1, per_page or 10)
 
 
 @bp.get("/stats")

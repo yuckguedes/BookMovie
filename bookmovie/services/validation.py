@@ -107,12 +107,15 @@ def validate_work_payload(data, partial=False):
     return clean
 
 
+REVIEW_MAX = 5000
+
+
 def validate_entry_payload(data):
-    """Valida status e nota pessoais de um usuário para uma obra."""
+    """Valida status, nota e resenha pessoais de um usuário para uma obra."""
     if not isinstance(data, dict):
         raise ValidationError("Corpo da requisição deve ser um objeto JSON.")
-    if "status" not in data and "rating" not in data:
-        raise ValidationError("Informe 'status' e/ou 'rating'.")
+    if not {"status", "rating", "review"} & data.keys():
+        raise ValidationError("Informe 'status', 'rating' e/ou 'review'.")
 
     clean = {}
     if "status" in data:
@@ -129,4 +132,13 @@ def validate_entry_payload(data):
                 raise ValidationError("A nota deve estar entre 0.0 e 10.0.")
             rating = float(rating)
         clean["rating"] = rating
+
+    if "review" in data:
+        review = data["review"]
+        if review is not None and not isinstance(review, str):
+            raise ValidationError("'review' deve ser um texto.")
+        review = (review or "").strip() or None  # resenha vazia = sem resenha
+        if review and len(review) > REVIEW_MAX:
+            raise ValidationError(f"A resenha pode ter até {REVIEW_MAX} caracteres.")
+        clean["review"] = review
     return clean

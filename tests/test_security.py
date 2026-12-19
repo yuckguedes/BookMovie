@@ -103,3 +103,32 @@ def test_method_not_allowed_keeps_allow_header(client):
 def test_health(client):
     res = client.get("/api/health")
     assert (res.status_code, res.get_json()) == (200, {"status": "ok"})
+
+
+def test_old_session_does_not_enter_a_new_account_with_the_same_id(app, client, register):
+    """Com o banco recomeçando, uma conta nova pode reusar o id de uma antiga."""
+    from bookmovie.extensions import db
+    from bookmovie.models import User
+
+    register("antiga")
+    with app.app_context():
+        db.session.delete(db.session.execute(db.select(User)).scalar_one())
+        db.session.commit()
+    other = app.test_client()
+    assert other.post("/api/auth/register", json={"username": "nova", "password": "segredo1"}).status_code == 201
+    with app.app_context():
+        assert db.session.execute(db.select(User.id)).scalar_one() == 1  # mesmo id da conta apagada
+
+    assert client.get("/api/auth/me").get_json()["user"] is None  # o cookie antigo não vale
+    assert other.get("/api/auth/me").get_json()["user"]["username"] == "nova"
+
+
+def test_changing_the_password_ends_sessions(app, client, logged_in):
+    from bookmovie.extensions import db
+    from bookmovie.models import User
+
+    with app.app_context():
+        user = db.session.execute(db.select(User)).scalar_one()
+        user.set_password("outra-senha")
+        db.session.commit()
+    assert client.get("/api/auth/me").get_json()["user"] is None

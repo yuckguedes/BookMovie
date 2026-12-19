@@ -1,6 +1,6 @@
 /** Formatação de datas, durações e cores. */
 
-const MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+export const MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 
 /** "2027-01-07" -> "7 jan" (ou "em 7 de jan." com long=true); o ano só aparece se não for o atual. */
 export function formatDate(iso, long = false) {

@@ -71,6 +71,7 @@ class Work(db.Model):
             "ratings_count": ratings_count or 0,
             "my_status": entry.status if entry is not None else None,
             "my_rating": entry.rating if entry is not None else None,
+            "my_review": entry.review if entry is not None else None,
         }
 
 
@@ -95,6 +96,9 @@ class User(db.Model):
     def to_dict(self):
         return {"id": self.id, "username": self.username}
 
+    def public_dict(self):
+        return {"username": self.username, "member_since": self.created_at.date().isoformat()}
+
 
 class UserWork(db.Model):
     """Relação de um usuário com uma obra: status na lista e nota pessoal."""
@@ -107,6 +111,10 @@ class UserWork(db.Model):
     work_id: Mapped[int] = mapped_column(ForeignKey("works.id", ondelete="CASCADE"), index=True)
     status: Mapped[str] = mapped_column(String(20), default="want")
     rating: Mapped[float | None]
+    review: Mapped[str | None] = mapped_column(Text)  # resenha escrita (opcional)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Quando passou para "concluído" (base da retrospectiva do ano); volta a vazio se sair de "concluído"
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
     user: Mapped[User] = relationship(back_populates="entries")

@@ -5,7 +5,7 @@ certo de cada página e os dados iniciais (usuário logado, configuração e a o
 from flask import Blueprint, render_template
 
 from .auth import current_user
-from .services import queries, sync
+from .services import profiles, queries, sync
 
 bp = Blueprint("pages", __name__)
 
@@ -33,6 +33,17 @@ def catalog():
 @bp.get("/minha-lista")
 def my_list():
     return _render("list", title="Minha lista")
+
+
+@bp.get("/perfil/<username>")
+def profile(username):
+    user = profiles.get_user_or_404(username)  # 404 se não existir
+    return _render(
+        "profile",
+        title=f"Perfil de {user.username}",
+        description=f"Filmes e livros de {user.username} no BookMovie: notas, resenhas e retrospectiva do ano.",
+        username=user.username,
+    )
 
 
 @bp.get("/obra/<int:work_id>")

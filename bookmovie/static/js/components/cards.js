@@ -35,12 +35,15 @@ export function cover(work, { badges = true } = {}) {
   return el;
 }
 
-export function card(work) {
+/** Cartão da obra. `note` acrescenta uma linha (ex.: a nota de alguém no perfil). */
+export function card(work, options) {
+  const note = typeof options === "object" ? options?.note : null; // .map(card) passa o índice
   const meta = [work.year, work.genre || KIND[work.kind].one].filter(Boolean).join(" · ");
   return h("a", { class: "card", href: workUrl(work), "aria-label": `${KIND[work.kind].one}: ${work.title}` },
     cover(work),
     h("span", { class: "card-title" }, work.title),
-    h("span", { class: "card-meta" }, meta));
+    h("span", { class: "card-meta" }, meta),
+    note ? h("span", { class: "card-note" }, note) : null);
 }
 
 /** Cartões das obras, ou a mensagem `empty` (texto ou elemento pronto) quando não há nenhuma. */

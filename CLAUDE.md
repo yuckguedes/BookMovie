@@ -46,12 +46,13 @@ bookmovie/
   config.py        Config padrão; load_secret_key() gera instance/secret_key
   extensions.py    db, migrate, convenção de nomes de constraints, PRAGMA foreign_keys=ON no SQLite
   models.py        Work, User, UserWork, AppState (+ KINDS, STATUSES, SOURCES)
-  auth.py          current_user(), login_user(), logout_user(), @login_required
+  auth.py          current_user(), login_user(), logout_user(), @login_required; a sessão guarda o id e uma
+                   marca do hash da senha (id sozinho não basta: o banco do Render recomeça e reusa ids)
   security.py      CSP e demais cabeçalhos; bloqueia POST/PUT/PATCH/DELETE com Origin de outro site (403)
   errors.py        ValidationError (400), ExternalServiceError (502), IntegrationDisabled (503);
                    JSON {error, message} em /api, página HTML no resto
   cli.py           comandos sync-cinemas e sync-books
-  pages.py         páginas: /, /catalogo, /minha-lista, /obra/<id> (todas renderizam app.html)
+  pages.py         páginas: /, /catalogo, /minha-lista, /obra/<id>, /perfil/<nome> (todas renderizam app.html)
   api/             blueprint "api" (/api) com auth, works, me, sources, health; helpers.py lê corpo/args
   services/        regras de negócio (validation, queries, works, entries, accounts, external, sync,
                    ratelimit = limite de tentativas em memória, health)
@@ -85,7 +86,11 @@ render.yaml        Blueprint do Render (Docker, plano grátis, região ohio); di
   (aplicado em `services/works.apply_kind_rules`).
 - Status internos: `want`, `in_progress`, `done`; os rótulos mudam por tipo
   (Quero ver/Assistindo/Assistido × Quero ler/Lendo/Lido) e ficam em `static/js/core/labels.js`.
-- Notas são por usuário (`UserWork`). Dar nota sem status marca como `done`.
+- Notas e resenhas são por usuário (`UserWork.rating`, `review`, `reviewed_at`). Dar nota ou escrever resenha
+  sem status marca como `done`. Tirar da lista apaga a resenha junto.
+- `UserWork.completed_at`: preenchido ao virar `done`, apagado ao sair de `done` (`services/entries.py`).
+  É a base da retrospectiva do ano (`services/profiles.py`), que conta no horário de Brasília (UTC-3).
+- Perfis são públicos (`/perfil/<nome>`, `/api/users/<nome>`): notas, resenhas e concluídos; "quero" só em número.
 - `source` + `external_id` é único: importar de novo devolve a obra existente.
 - `AppState` guarda quando as listas automáticas foram sincronizadas (12 h cinemas, 24 h livros).
 
@@ -93,7 +98,7 @@ render.yaml        Blueprint do Render (Docker, plano grátis, região ohio); di
 
 - `main.js` registra as rotas e liga o topo. Pastas: `core/` (dom, api, router, state, events,
   labels, format), `components/` (cards, hero, stars, pager, toast), `features/` (auth, editor,
-  dialogs, entries, sync), `views/` (home, catalog, list, work).
+  dialogs, entries, reviews, sync), `views/` (home, catalog, list, work, profile).
 - Roteador com History API: links internos são interceptados; filtros vivem na URL em português
   (`tipo`, `busca`, `genero`, `ano`, `mostrar`, `ordem`, `pagina`, `status`).
 - Dados iniciais vêm do servidor em `<script id="boot-data" type="application/json">`.

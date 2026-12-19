@@ -41,7 +41,10 @@ export async function renderList(ctx) {
   replaceUrl(listUrl({ kind, status, page }));
 
   const app = $("#app");
-  const head = h("div", { class: "page-head" }, h("h1", {}, "Minha lista"));
+  const head = h("div", { class: "page-head" }, h("h1", {}, "Minha lista"),
+    state.user
+      ? h("a", { class: "btn small ghost", href: `/perfil/${encodeURIComponent(state.user.username)}` }, "Meu perfil e retrospectiva")
+      : null);
   if (!state.user) {
     app.replaceChildren(head, loginWall());
     return;

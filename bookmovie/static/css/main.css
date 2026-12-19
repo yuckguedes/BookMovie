@@ -173,6 +173,7 @@ textarea { resize: vertical; }
 }
 .card-title { font-weight: 600; font-size: .95rem; line-height: 1.25; }
 .card-meta { color: var(--muted); font-size: .8rem; margin-top: -.3rem; }
+.card-note { color: var(--gold); font-size: .8rem; font-weight: 600; margin-top: -.3rem; }
 
 .shelf { margin-bottom: 2.25rem; }
 .shelf-head { display: flex; align-items: center; gap: .75rem; margin-bottom: .9rem; }
@@ -293,6 +294,68 @@ textarea { resize: vertical; }
 .not-found { text-align: center; padding: 4rem 1rem; }
 .not-found h1 { margin-bottom: .6rem; }
 .not-found p { color: var(--muted); }
+
+/* ---------- resenhas ---------- */
+.personal-review { flex-basis: 100%; }
+.my-review { display: grid; gap: .6rem; }
+.review-form { display: grid; gap: .6rem; max-width: 75ch; }
+.review-form textarea { width: 100%; min-height: 8rem; line-height: 1.5; }
+.review-actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.review-actions .counter { margin-left: auto; font-size: .8rem; }
+.review-text { color: var(--text-2); line-height: 1.6; max-width: 75ch; overflow-wrap: anywhere; }
+.review-text p { margin: 0 0 .6rem; white-space: pre-line; }
+.review-text p:last-child { margin-bottom: 0; }
+.review-text.clamp { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.reviews { display: grid; gap: .8rem; }
+.reviews-section > .btn { margin-top: .8rem; }
+.review { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem 1.15rem; }
+.review header { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem .8rem; margin-bottom: .6rem; }
+.review header .muted { font-size: .85rem; }
+.review-author { display: inline-flex; align-items: center; gap: .5rem; color: var(--text); font-weight: 600; }
+.review-author:hover { color: var(--accent-2); text-decoration: none; }
+.review-score { color: var(--gold); font-weight: 700; }
+.review-work { color: var(--text); font-weight: 700; }
+.review.with-work { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 1rem; align-items: start; }
+.review-cover .poster { border-radius: 8px; }
+.avatar.small { width: 1.7rem; height: 1.7rem; font-size: .85rem; }
+.avatar.big { width: 4.5rem; height: 4.5rem; font-size: 1.9rem; flex-shrink: 0; }
+
+/* ---------- perfil e retrospectiva ---------- */
+.profile { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+.profile > .stats-row { margin-bottom: 0; }
+.profile h2 { font-size: 1.25rem; margin-bottom: .9rem; }
+.profile-head { display: flex; align-items: center; gap: 1.1rem; flex-wrap: wrap; }
+.profile-head h1 { font-size: 1.9rem; }
+.profile-head > .btn { margin-left: auto; }
+.retro { background: linear-gradient(160deg, rgba(59, 130, 246, .12), rgba(124, 58, 237, .08) 60%, transparent), var(--bg-2);
+  border: 1px solid var(--line); border-radius: 18px; padding: 1.4rem 1.5rem; }
+.retro-head { display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.retro-head h2, .retro-head .list-tabs { margin: 0; }
+.retro-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+.retro-body > .stats-row { margin: 0; }
+.retro-headline { font-size: clamp(1.15rem, 2.5vw, 1.5rem); margin: 0; color: var(--text-2); }
+.retro-headline strong { color: var(--text); }
+.retro-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; }
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem 1.15rem; }
+.panel h3, .retro-all { font-size: 1rem; margin-bottom: .9rem; }
+.month-chart { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: .35rem; height: 170px; align-items: end; }
+.month { display: grid; grid-template-rows: auto 1fr auto; height: 100%; text-align: center; gap: .25rem; }
+.month-total { font-size: .75rem; color: var(--muted); min-height: 1em; }
+.bars { display: flex; flex-direction: column-reverse; justify-content: flex-start; border-radius: 5px 5px 0 0; overflow: hidden;
+  background: rgba(255, 255, 255, .04); }
+.bar.movie { background: var(--accent); }
+.bar.book { background: var(--gold); }
+.month-name { font-size: .72rem; color: var(--muted); }
+.legend { display: flex; gap: 1rem; margin-top: .8rem; font-size: .85rem; color: var(--muted); }
+.dot-legend::before { content: ""; display: inline-block; width: .7rem; height: .7rem; border-radius: 3px; margin-right: .35rem; vertical-align: -1px; }
+.dot-legend.movie::before { background: var(--accent); }
+.dot-legend.book::before { background: var(--gold); }
+.genre-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.genre-bars li { display: grid; grid-template-columns: minmax(0, 8rem) minmax(0, 1fr) 1.5rem; align-items: center; gap: .6rem; font-size: .9rem; }
+.genre-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.genre-bars .track { height: .55rem; background: rgba(255, 255, 255, .06); border-radius: 99px; overflow: hidden; }
+.genre-bars .fill { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), #7c3aed); border-radius: 99px; }
+.genre-count { color: var(--muted); text-align: right; }
 
 /* estrelas: duas camadas, a de cima é cortada na largura da nota */
 .stars { position: relative; display: inline-block; font-size: 1.9rem; line-height: 1; letter-spacing: .1em; cursor: pointer; user-select: none; }
@@ -431,6 +494,8 @@ textarea { resize: vertical; }
   .work-head { grid-template-columns: 120px minmax(0, 1fr); gap: 1rem; margin-top: -90px; align-items: end; }
   .work-info h1 { font-size: 1.6rem; }
   .personal { padding: 1rem; }
+  .retro { padding: 1.1rem 1rem; }
+  .retro-grid { grid-template-columns: minmax(0, 1fr); }
   .form.two-cols { grid-template-columns: 1fr; }
 }
 
@@ -452,6 +517,12 @@ textarea { resize: vertical; }
   .filters .chip { grid-column: 1 / -1; justify-self: start; }
   .work-head { grid-template-columns: 1fr; margin-top: -80px; }
   .work-head .poster { width: 140px; }
+  .avatar.big { width: 3.5rem; height: 3.5rem; font-size: 1.5rem; }
+  .profile-head h1 { font-size: 1.5rem; }
+  .profile-head > .btn { margin-left: 0; }
+  .month-chart { gap: .2rem; height: 140px; }
+  .month-name { font-size: .62rem; }
+  .review.with-work { grid-template-columns: 48px minmax(0, 1fr); gap: .8rem; }
 }
 
 @media (hover: none) {

@@ -6,7 +6,7 @@
 ![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-pronto-2496ED?logo=docker&logoColor=white)
 
-Catálogo de **filmes e livros** com contas de usuário. Cada pessoa monta sua lista (*Quero ver / Assistindo / Assistido* para filmes, *Quero ler / Lendo / Lido* para livros) e dá notas de 1 a 10. A tela inicial mostra um destaque rotativo, os filmes em cartaz e as próximas estreias nos cinemas do Brasil, os livros em alta da semana, lançamentos e os mais bem avaliados. Um seletor no topo alterna entre *Tudo*, *Filmes* e *Livros*.
+Catálogo de **filmes e livros** com contas de usuário. Cada pessoa monta sua lista (*Quero ver / Assistindo / Assistido* para filmes, *Quero ler / Lendo / Lido* para livros) dá notas de 1 a 10 e escreve resenhas. Cada usuário tem um **perfil público** com favoritos, resenhas e uma **retrospectiva do ano** (o que viu e leu mês a mês, gêneros favoritos, páginas lidas e melhores notas). A tela inicial mostra um destaque rotativo, os filmes em cartaz e as próximas estreias nos cinemas do Brasil, os livros em alta da semana, lançamentos e os mais bem avaliados. Um seletor no topo alterna entre *Tudo*, *Filmes* e *Livros*.
 
 Os filmes vêm do [TMDB](https://www.themoviedb.org), com título e sinopse em português, pôster, imagem de fundo, direção, duração, elenco e trailer. Os livros vêm do [Open Library](https://openlibrary.org), com capa, autoria, ano, páginas e sinopse. Também dá para cadastrar qualquer obra manualmente.
 
@@ -16,16 +16,20 @@ Feito com Flask (fábrica de aplicação, blueprints, Flask-SQLAlchemy e Flask-M
 
 ![Tela inicial com destaque rotativo e filmes em cartaz](docs/screenshots/inicio.jpg)
 
-| Página de uma obra | Minha lista | No celular |
-|---|---|---|
-| ![Página do filme com nota e status](docs/screenshots/obra.jpg) | ![Minha lista com estatísticas](docs/screenshots/minha-lista.jpg) | ![Página do filme no celular](docs/screenshots/celular.jpg) |
+| Página de uma obra | Perfil e retrospectiva do ano |
+|---|---|
+| ![Página do filme com nota e status](docs/screenshots/obra.jpg) | ![Perfil com a retrospectiva do ano](docs/screenshots/perfil.jpg) |
+
+| Minha lista | No celular |
+|---|---|
+| ![Minha lista com estatísticas](docs/screenshots/minha-lista.jpg) | ![Página do filme no celular](docs/screenshots/celular.jpg) |
 
 ## Destaques técnicos
 
 - **Arquitetura em camadas:** rotas finas (`pages.py`, `api/`) → regras em `services/` → banco (`models.py`) e APIs externas (`integrations/`).
 - **Integrações resilientes:** TMDB e Open Library com nova tentativa, cache em memória e tempo de espera; listas "Em cartaz", "Em breve" e "Livros em alta" atualizadas sozinhas.
 - **Segurança:** senhas com hash, Content-Security-Policy sem `unsafe-inline`, bloqueio de envios vindos de outros sites, limite de tentativas de login (429 com `Retry-After`), cookies seguros e HSTS em HTTPS.
-- **Qualidade:** mais de 100 testes com pytest (sem acesso à internet), lint e formatação com ruff, e GitHub Actions rodando tudo a cada envio, inclusive a imagem Docker.
+- **Qualidade:** mais de 120 testes com pytest (sem acesso à internet), lint e formatação com ruff, e GitHub Actions rodando tudo a cada envio, inclusive a imagem Docker.
 - **Frontend sem build:** JavaScript em módulos ES com roteador próprio (History API), URLs compartilháveis e layout responsivo.
 - **Banco versionado** com Flask-Migrate (Alembic).
 
@@ -117,7 +121,8 @@ Cada tela tem um endereço próprio: dá para favoritar, compartilhar e usar o v
 | `/` | Início |
 | `/catalogo` | Catálogo. Filtros no endereço: `tipo` (filme, livro), `busca`, `genero`, `ano`, `mostrar` (em-cartaz, em-breve, em-alta), `ordem` (adicionados, mais-novos, mais-antigos, melhor-avaliados, titulo, estreia, em-alta) e `pagina` |
 | `/minha-lista` | Sua lista: `tipo`, `status` (quero, em-andamento, concluidos) e `pagina` |
-| `/obra/<id>` | Página da obra: dados, nota da comunidade, sua lista e sua nota, sinopse, trailer, elenco e obras parecidas |
+| `/obra/<id>` | Página da obra: dados, nota da comunidade, sua lista, sua nota e sua resenha, sinopse, trailer, elenco, resenhas de todos e obras parecidas |
+| `/perfil/<nome>` | Perfil público: números, retrospectiva do ano (`ano`), favoritos, concluídos recentemente e últimas resenhas |
 
 ## Estrutura do código
 
@@ -127,13 +132,14 @@ bookmovie/
   config.py        configuração padrão e chave das sessões
   extensions.py    db (SQLAlchemy) e migrate (Flask-Migrate)
   models.py        tabelas: works, users, user_works, app_state
-  auth.py          sessão de login: current_user(), login_required
+  auth.py          sessão de login: current_user(), login_required (a sessão confere uma marca da conta, não só o id)
   security.py      cabeçalhos de segurança (Content-Security-Policy) e bloqueio de envios vindos de outros sites
   errors.py        erros em JSON na API e página de erro no site
   cli.py           comandos flask sync-cinemas e sync-books
   pages.py         páginas do site
-  api/             rotas JSON em /api: auth, works, me e sources (busca, importação, sincronização)
-  services/        regras do sistema: validação, consultas, obras, listas, contas, fontes externas e sincronização
+  api/             rotas JSON em /api: auth, works, me, users (perfis), sources (busca, importação, sincronização) e health
+  services/        regras do sistema: validação, consultas, obras, listas, contas, perfis e retrospectiva,
+                   fontes externas, sincronização e limite de tentativas
   integrations/    clientes do TMDB e do Open Library (HTTP com nova tentativa e cache em memória)
   templates/       base.html, app.html, partials/ (topo, rodapé, janelas) e errors/
   static/          css/main.css, img/favicon.svg e js/ (core, components, features, views, main.js)
@@ -151,7 +157,7 @@ As rotas (`pages.py` e `api/`) só leem o pedido e devolvem a resposta. As regra
 
 Todas as rotas da API começam com `/api`. Os erros seguem o formato `{"error": ..., "message": ...}`, com mensagens em português. Rotas marcadas com 🔒 exigem login (cookie de sessão). Envios (POST, PUT, PATCH, DELETE) vindos de outros sites são recusados com 403.
 
-Uma **obra** tem: `kind` (`movie` ou `book`), `title`, `creator` (direção ou autoria), `year`, `genre`, `synopsis`, `cover_url`, `backdrop_url`, `pages` e `trending_rank` (só livros: posição em "em alta"), `in_theaters`, `coming_soon` e `release_date` (só filmes: estreia no Brasil, AAAA-MM-DD). Também traz `avg_rating` e `ratings_count` (notas de todos os usuários) e `my_status` e `my_rating` (do usuário logado). Os status são `want`, `in_progress` e `done`.
+Uma **obra** tem: `kind` (`movie` ou `book`), `title`, `creator` (direção ou autoria), `year`, `genre`, `synopsis`, `cover_url`, `backdrop_url`, `pages` e `trending_rank` (só livros: posição em "em alta"), `in_theaters`, `coming_soon` e `release_date` (só filmes: estreia no Brasil, AAAA-MM-DD). Também traz `avg_rating` e `ratings_count` (notas de todos os usuários) e `my_status`, `my_rating` e `my_review` (do usuário logado). Os status são `want`, `in_progress` e `done`.
 
 ### Conta
 | Método | Rota | Descrição |
@@ -172,6 +178,15 @@ Uma **obra** tem: `kind` (`movie` ou `book`), `title`, `creator` (direção ou a
 | DELETE 🔒 | `/api/works/<id>` | Remove (apaga também as notas e listas dessa obra) |
 | GET | `/api/works/<id>/extras` | Filmes do TMDB: duração, elenco e trailer (guardados em memória por 24 h). Livros do Open Library sem sinopse ou gênero: completa e salva |
 
+### Resenhas e perfis (públicos)
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/works/<id>/reviews?page=&per_page=` | Resenhas da obra, das mais novas para as mais antigas: `username`, `rating`, `status`, `review`, `reviewed_at` |
+| GET | `/api/users/<nome>` | Perfil: `user`, `stats` (como `/api/me/stats`, mais `reviews`), `favorites`, `recent`, `reviews` e `years` (anos com obras concluídas) |
+| GET | `/api/users/<nome>/years/<ano>` | Retrospectiva: `total`, `by_kind`, `pages_read`, `rated`, `average_rating`, `reviews`, `months` (12 contagens por tipo), `top_genres`, `best` e `works` |
+
+A retrospectiva usa a data em que cada obra foi marcada como concluída, no horário de Brasília. Voltar a obra para "em andamento" tira ela da retrospectiva.
+
 ### Fontes externas (TMDB e Open Library)
 | Método | Rota | Descrição |
 |---|---|---|
@@ -185,8 +200,8 @@ Uma **obra** tem: `kind` (`movie` ou `book`), `title`, `creator` (direção ou a
 ### Minha lista
 | Método | Rota | Descrição |
 |---|---|---|
-| PUT 🔒 | `/api/me/works/<id>` | Define `status` e/ou `rating` (0–10 ou null). Dar nota sem status marca como concluído |
-| DELETE 🔒 | `/api/me/works/<id>` | Tira a obra da sua lista |
+| PUT 🔒 | `/api/me/works/<id>` | Define `status`, `rating` (0–10 ou null) e/ou `review` (até 5000 caracteres; vazio ou null apaga). Dar nota ou escrever resenha sem status marca como concluído |
+| DELETE 🔒 | `/api/me/works/<id>` | Tira a obra da sua lista (a resenha vai junto) |
 | GET 🔒 | `/api/me/stats?kind=` | Contagem por status (geral e por tipo), quantas você avaliou, sua nota média |
 
 ## Testes e qualidade
